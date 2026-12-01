@@ -280,6 +280,13 @@ static bool huntAudible = false;
 static volatile int huntWifiRssi = 0;
 static volatile uint32_t huntWifiRssiMs = 0;
 static volatile int huntChannel = 0;
+// Operator's channel lock ({"chan":N}, 0 = sweep). Parks the hopper like a
+// Wi-Fi hunt does, so every frame on that channel is heard -- an idle camera's
+// keepalives in seconds instead of one dwell in twenty-odd. TRANSIENT on
+// purpose: a board wired into a car that booted locked would be deaf to every
+// other channel with nothing on it to say so. Echoed as "lock" in the push so
+// the app's banner paints from the device. A hunt with a known channel wins.
+static volatile uint8_t lockChannel = 0;
 #if CONFIG_IDF_TARGET_ESP32C5
 // Which Wi-Fi band(s) the hopper covers (SweepBand). Written by setBand() on the
 // command path, read by the hop task each dwell -- a byte, so volatile suffices.
@@ -1962,9 +1969,10 @@ static void watchersWifiChannelHopperTask(void *pvParameters) {
         // would go quiet every time the hopper moved on. Detection of everything
         // else pauses for the duration, which is the deal you accept when you
         // lock onto one target.
-        int parked = huntChannel;
+        int parked = huntMac.length() > 0 ? huntChannel : 0;
+        if (parked < 1) parked = lockChannel;
 #if CONFIG_IDF_TARGET_ESP32C5
-        if (huntMac.length() > 0 && parked >= 1 && parked <= 177) {   // 5 GHz targets park too
+        if (parked >= 1 && parked <= 177) {   // 5 GHz targets park too
             esp_err_t chErr = esp_wifi_set_channel(parked, WIFI_SECOND_CHAN_NONE);
             if (chErr != ESP_OK && parked > 14 && !warned5GhzRejected) {
                 warned5GhzRejected = true;
@@ -1988,7 +1996,7 @@ static void watchersWifiChannelHopperTask(void *pvParameters) {
             chIndex = (chIndex + 1) % (int)chCount;
         }
 #else
-        if (huntMac.length() > 0 && parked >= 1 && parked <= 14) {
+        if (parked >= 1 && parked <= 14) {
             esp_wifi_set_channel(parked, WIFI_SECOND_CHAN_NONE);
         } else {
             esp_wifi_set_channel(channels[chIndex], WIFI_SECOND_CHAN_NONE);
@@ -2093,9 +2101,62 @@ static DeauthState deauthState;
 // callback only, no lock.
 static KarmaState karmaState;
 
+// Associated clients, heard from their own data frames. Filter off only (the
+// hardware filter passes DATA only while scanAll is on, see applyWifiFilter),
+// list-only: confidence stays 0, so it can never beep or log. Client-sent
+// frames only (ToDS=1, FromDS=0): addr2 is the client, addr1 the BSSID, and
+// the RSSI is the client's own -- a FromDS frame's RSSI is the AP's, and Hunt
+// would walk you to the router. Null / QoS-null keepalives count, which is
+// what catches an idle camera on its own VLAN.
+static void noteDataClient(const uint8_t* payload, const wifi_promiscuous_pkt_t* packet) {
+    uint8_t ds = payload[1] & 0x03;
+    const uint8_t* bss = payload + 4;
+    const uint8_t* sta = payload + 10;
+    if (ds != 0x01 || (sta[0] & 0x01) || memcmp(sta, bss, 6) == 0) return;
+    if (watchersMutex == NULL) return;
+    int rssi = packet->rx_ctrl.rssi;
+    char macBuf[20];
+    snprintf(macBuf, sizeof(macBuf), "%02X:%02X:%02X:%02X:%02X:%02X",
+             sta[0], sta[1], sta[2], sta[3], sta[4], sta[5]);
+    if (huntMac.length() > 0 && huntMac.equalsIgnoreCase(macBuf)) {
+        huntWifiRssi = rssi;
+        huntWifiRssiMs = millis();
+        huntLastRssi = rssi;
+        huntLastRssiMs = huntWifiRssiMs;
+        huntChannel = packet->rx_ctrl.channel;
+    }
+    if (xSemaphoreTake(watchersMutex, pdMS_TO_TICKS(10)) != pdTRUE) return;
+    uint32_t now = millis();
+    WatcherTargetInfo* t = nullptr;
+    for (auto& target : trackedTargets) {
+        if (target.mac.equalsIgnoreCase(macBuf)) { t = &target; break; }
+    }
+    if (!t) {
+        WatcherTargetInfo n;
+        n.mac = macBuf;
+        n.firstSeenMs = now;
+        n.count = 0;
+        n.protocol = "WiFi";
+        n.confidence = 0;
+        n.tier = tierForConfidence(0);
+        n.lastReportedMs = 0;
+        makeRoomLocked();
+        trackedTargets.push_back(n);
+        t = &trackedTargets.back();
+    }
+    t->rssi = rssi;
+    t->lastSeenMs = now;
+    t->count++;
+    if (t->wifiRole == 0) t->wifiRole = 1;          // AP stays sticky
+    if (t->protocol == "BLE") t->protocol = "BLE+WiFi";
+    t->wifiCh = packet->rx_ctrl.channel;
+    memcpy(t->bssid, bss, 6);
+    xSemaphoreGive(watchersMutex);
+}
+
 static void watchersWifiPromiscuousCallback(void* buf, wifi_promiscuous_pkt_type_t type) {
     if (!watchersRunning) return;
-    if (type != WIFI_PKT_MGMT) return;
+    if (type != WIFI_PKT_MGMT && !(type == WIFI_PKT_DATA && scanAll)) return;
     
     wifi_promiscuous_pkt_t *packet = (wifi_promiscuous_pkt_t *)buf;
 #if CONFIG_IDF_TARGET_ESP32C5
@@ -2116,6 +2177,8 @@ static void watchersWifiPromiscuousCallback(void* buf, wifi_promiscuous_pkt_type
     
     uint8_t *addr1 = payload + 4;
     uint8_t *addr2 = payload + 10;
+
+    if (type == WIFI_PKT_DATA) { noteDataClient(payload, packet); return; }
 
     // Remote ID over Wi-Fi NAN: an Action frame addressed to the ASTM NAN
     // cluster 51:6F:9A:01:00:00. The opendroneid helper validates and unpacks
@@ -2808,8 +2871,17 @@ void setBand(uint8_t band) {
 }
 #endif
 
+// DATA frames only while the filter is off: they are what reveals associated
+// clients, and in normal (beeper) mode nothing could use them.
+static void applyWifiFilter() {
+    wifi_promiscuous_filter_t f = { .filter_mask = WIFI_PROMIS_FILTER_MASK_MGMT |
+                                    (scanAll ? WIFI_PROMIS_FILTER_MASK_DATA : 0u) };
+    esp_wifi_set_promiscuous_filter(&f);
+}
+
 void setScanAll(bool enabled) {
     scanAll = enabled;
+    if (watchersRunning) applyWifiFilter();
     persistState();
     ESP_LOGI(TAG, "Report filter %s", enabled ? "OFF (reporting everything)" : "ON (matches only)");
 }
@@ -2830,6 +2902,17 @@ bool getAttackDetect() {
 
 int getHuntChannel() {
     return huntChannel;
+}
+
+// 0 unlocks. Anything the hopper could never tune is refused, so a bad value
+// can't leave the board parked on nothing.
+void setLockChannel(int ch) {
+#if CONFIG_IDF_TARGET_ESP32C5
+    bool ok = ch == 0 || (ch >= 1 && ch <= 14) || (ch >= 36 && ch <= 177);
+#else
+    bool ok = ch >= 0 && ch <= 14;
+#endif
+    if (ok) lockChannel = (uint8_t)ch;
 }
 
 uint32_t getAlertCount() {
@@ -3234,8 +3317,7 @@ void startWatchersWatch() {
     // Filter in hardware. The callback only ever handles WIFI_PKT_MGMT, so
     // without this every data/ctrl frame in the air reaches the ISR just to be
     // dropped by the software check.
-    wifi_promiscuous_filter_t wfilter = { .filter_mask = WIFI_PROMIS_FILTER_MASK_MGMT };
-    esp_wifi_set_promiscuous_filter(&wfilter);
+    applyWifiFilter();
     esp_wifi_set_promiscuous(true);
     esp_wifi_set_promiscuous_rx_cb(&watchersWifiPromiscuousCallback);
     
@@ -3317,6 +3399,7 @@ String getWatchersTargetsJson() {
     // default" both mean nothing is being logged, so this costs 0 B when off.
     if (alertLogOn) doc["log"] = true;
     if (huntMac.length() > 0) doc["hunt"] = huntMac;
+    if (lockChannel) doc["lock"] = lockChannel;   // absent = sweeping
     // Echoed on EVERY push, not just in the CMD:CFG reply, so the app's sound
     // controls reconcile continuously instead of once per connection. They used
     // to live only in that reply, which the app asks for three times and then
@@ -3422,6 +3505,24 @@ String getWatchersTargetsJson() {
             if (t.bleCompany >= 0) obj["cid"] = t.bleCompany;
             if (t.bleRing)         obj["ring"] = 1;   // the app offers Ring only here
             if (t.wifiCh > 0)      obj["ch"]  = t.wifiCh;   // ~7-9 B, Wi-Fi rows only
+            // An associated client's network: the SSID of the AP it sends to,
+            // looked up here because the AP's own row is often not in this push.
+            if (t.bssid[0] | t.bssid[1] | t.bssid[2] | t.bssid[3] | t.bssid[4] | t.bssid[5]) {
+                char b[20];
+                snprintf(b, sizeof(b), "%02X:%02X:%02X:%02X:%02X:%02X",
+                         t.bssid[0], t.bssid[1], t.bssid[2], t.bssid[3], t.bssid[4], t.bssid[5]);
+                for (const auto& ap : trackedTargets) {
+                    if (ap.ssid.length() > 0 && ap.mac.equalsIgnoreCase(b)) {
+                        obj["net"] = ap.ssid;
+                        // A data frame has no DS element, so the client's own
+                        // wifiCh is the tuned channel and 2.4 GHz leakage makes
+                        // it 5 or 7 for an AP on 6. The AP's channel is the one
+                        // Lock ch must park on.
+                        if (ap.wifiCh > 0) obj["ch"] = ap.wifiCh;
+                        break;
+                    }
+                }
+            }
 
             // A device that matched nothing is only in this list because the
             // filter is off, and the app shows it as an address, a protocol and

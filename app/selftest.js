@@ -571,6 +571,18 @@ if (!/startsWith\("flock-"\)/.test(ssidRule) || !/length\(\) == 12/.test(ssidRul
     flockFail.push('Flock SSID rule must be the "flock-" prefix at exactly 12 chars');
 if (/indexOf\(/.test(ssidRule)) flockFail.push('Flock SSID rule matches a substring again (fs_/pigvision) -- false positives on ordinary networks');
 
+// Associated clients (data frames, filter off only): client-sent frames only
+// (ToDS=1 FromDS=0), or a FromDS frame files the AP's RSSI under the client and
+// Hunt walks you to the router; confidence 0, so a client never beeps. Channel
+// lock is transient: a board that booted locked would be deaf with no sign of it.
+{
+    const dc = (fw.match(/static void noteDataClient[\s\S]*?\n\}/) || [''])[0];
+    if (!/ds != 0x01/.test(dc)) flockFail.push('noteDataClient must take only ToDS=1/FromDS=0 (client-sent) frames');
+    if (!/confidence = 0;/.test(dc) || /noteAlert/.test(dc)) flockFail.push('noteDataClient must list only (confidence 0, no noteAlert)');
+    if (!/scanAll \? WIFI_PROMIS_FILTER_MASK_DATA/.test(fw)) flockFail.push('DATA frames must be filtered in only while scanAll is on');
+    if (/put\w*\("(lock|chan)"/.test(fw)) flockFail.push('channel lock must never be persisted');
+}
+
 // BLE Remote ID is UUID 0xFFFA, app code 0x0D, a message counter, then the
 // message. Decoding from offset+5 (the counter) shifted every field a byte.
 if (!/payload\[offset \+ 4\] == 0x0D\)[\s\S]{0,80}&payload\[offset \+ 6\]/.test(fw))

@@ -263,6 +263,9 @@
                     mac: t.mac, name: t.name || '', type: t.type || '',
                     rule: t.matched_rule || '', rssi: t.rssi,
                     protocol: t.protocol || 'BLE', ssid: t.ssid || '',
+                    // Associated client's network (filter off, from its data
+                    // frames). Kept like ch: the AP's beacon may age out first.
+                    net: t.net || (prev ? prev.net : ''),
                     ap: t.ap, pub: !!t.pub, cid: t.cid, ring: !!t.ring,
                     // Last known channel: a push that omits it (older firmware,
                     // a BLE sighting of a BLE+WiFi device) must not blank the badge.
@@ -541,6 +544,12 @@
                         String(m.mac).toUpperCase() === huntMac.toUpperCase();
                 })
                 .filter(matchesRadio)
+                // Locked: the radio hears one channel, so the list shows one.
+                // BLE is unaffected by the lock and stays.
+                .filter(function (m) {
+                    return !lockCh || m.protocol !== 'WiFi' || m.ch === lockCh ||
+                        String(m.mac).toUpperCase() === huntMac.toUpperCase();
+                })
                 .filter(function (m) { return inLens(m, k); })
                 // Bucketed to 5 dB, MAC as tiebreak. Sorting on raw RSSI made
                 // the list dance: a couple of dB of multipath swaps two rows,
@@ -729,10 +738,16 @@
             // 0x1802/0x1803 advertised -- a button that almost never works is
             // a lie, not an option.
             const canRing = !!m.ring;
+            const ch = String(m.protocol).indexOf('WiFi') >= 0 ? Number(m.ch) || 0 : 0;
+            const locked = ch && ch === lockCh;
             return '<div class="scope-actions">' +
                 '<button class="scope-act' + (hunting ? ' hunting' : '') +
                     '" data-act="hunt" data-mac="' + esc(m.mac) + '">' +
                     (hunting ? '\u25c9 Hunting \u2014 stop' : '\u25ce Hunt') + '</button>' +
+                (ch
+                    ? '<button class="scope-act' + (locked ? ' on' : '') + '" data-act="lock" data-ch="' + ch + '">' +
+                      (locked ? 'Unlock ch ' : 'Lock ch ') + ch + '</button>'
+                    : '') +
                 (canRing
                     ? '<button class="scope-act" data-act="ring" data-mac="' + esc(m.mac) + '">' + ico('bell') + ' Ring</button>'
                     : '') +
@@ -859,6 +874,7 @@
                             [ esc(vendor),
                               (title === m.mac ? '' : '<span class="mono">' + esc(m.mac) + '</span>'),
                               (m.ssid && m.ssid !== title ? esc(m.ssid) : ''),
+                              (m.net ? 'on ' + esc(m.net) : ''),
                               (m.rule && m.rule !== title ? esc(m.rule) : ''),
                               (unmatched ? '' : 'conf\u00a0' + (m.confidence | 0))
                             ].filter(Boolean).join(' \u00b7 ') + '</div>' +
@@ -924,6 +940,10 @@
         // device's buzzer becomes an RSSI-driven Geiger clicker for that MAC so
         // you can physically walk it down. Detection never stops meanwhile.
         let huntMac = '';
+        // Wi-Fi channel the board's hopper is locked to, 0 = sweeping. Painted
+        // only from the push's "lock" (absent = sweeping); the board never
+        // persists it, so a reboot or a fresh board reads 0.
+        let lockCh = 0;
         let expandedGroups = new Set();   // group keys the user opened; in memory only
         let foxhuntMode = false;      // filter off: list everything, hunt anything
         // A push already in flight when you tap still carries the old scan_all,
@@ -1192,6 +1212,11 @@
                 const g = act.getAttribute('data-group');
                 if (expandedGroups.has(g)) expandedGroups.delete(g); else expandedGroups.add(g);
                 renderScope();
+                return;
+            }
+            if (act.getAttribute('data-act') === 'lock') {
+                const c = Number(act.getAttribute('data-ch'));
+                setChanLock(c === lockCh ? 0 : c);
                 return;
             }
             const mac = act.getAttribute('data-mac');
@@ -3494,7 +3519,23 @@
             showToast(overBle ? 'Receive-only — tap BOOT to return' : 'Receive-only — radio quiet', '●');
         }
 
+        // Park the board's Wi-Fi hopper on one channel (0 sweeps again). The
+        // banner and the row buttons repaint from the next push, not from here.
+        function setChanLock(ch) {
+            sendCommand({ chan: ch });
+            showToast(ch ? 'Locking to channel ' + ch : 'Sweeping all channels', 'antenna');
+        }
+
+        function paintLock() {
+            const bar = document.getElementById('lock-bar');
+            if (!bar) return;
+            bar.hidden = !lockCh;
+            if (lockCh) bar.textContent = 'Locked: ch ' + lockCh + ' · other channels unheard · tap to unlock';
+        }
+
         function syncDeviceState(data) {
+            const devLock = Number(data.lock) || 0;
+            if (devLock !== lockCh) { lockCh = devLock; paintLock(); }
             const devHunt = data.hunt || '';
             if (devHunt.toUpperCase() !== huntMac.toUpperCase()) {
                 huntMac = devHunt;
@@ -4976,6 +5017,7 @@
         // about recording" set), because a flapping BLE link would otherwise
         // re-prompt for consent on every reconnect.
         function clearLiveState() {
+            lockCh = 0; paintLock();
             // A readback in flight will never complete once the link is gone --
             // fail it now rather than leave the promise hanging and lock out the
             // next attempt on "a readback is already running".

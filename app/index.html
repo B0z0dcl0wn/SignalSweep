@@ -887,6 +887,10 @@
            you can hit while walking. 44 px is the smallest that reliably is. */
         .scope-actions { flex-basis:100%; display:flex; gap:8px; margin-top:0.6rem; }
         .scope-actions .scope-act { flex:1; text-align:center; }
+        .lock-bar { display:block; width:100%; margin:0.4rem 0; padding:0.6rem; min-height:44px;
+            border:1px solid var(--ss-cyan); border-radius:6px; cursor:pointer; font-weight:700;
+            font-size:0.82rem; color:var(--ss-cyan); background:color-mix(in srgb, var(--ss-cyan) 12%, transparent); }
+        .lock-bar[hidden] { display:none; }
         .scope-act { padding:0.6rem 0.9rem; min-height:44px; border-radius:6px; cursor:pointer;
             font-size:0.82rem; display:inline-flex; align-items:center; justify-content:center;
             font-weight:700; border:1px solid var(--ss-line);
@@ -1034,6 +1038,11 @@
             <button class="radio-tab" role="tab" aria-selected="false" data-radio="ap" hidden><svg class="ico" aria-hidden="true"><use href="#i-antenna"/></svg> AP</button>
             <button class="radio-tab" role="tab" aria-selected="false" data-radio="client" hidden><svg class="ico" aria-hidden="true"><use href="#i-phone"/></svg> Client</button>
         </div>
+
+        <!-- Channel lock banner. A locked board is deaf to every other
+             channel, so it must never look like a normal sweep. Painted only
+             from the push's "lock"; tapping it sends {"chan":0}. -->
+        <button class="lock-bar" id="lock-bar" hidden onclick="setChanLock(0)"></button>
 
         <!-- Recording. One bracketed act, not two settings you hope are both
              on: Start turns the board's alert log on and arms the pin prompt,

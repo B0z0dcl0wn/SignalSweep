@@ -902,6 +902,12 @@ void processIncomingCommand(const String& rawCommand) {
             setScanAll(doc["scan_all"].as<bool>());
         }
 
+        // 3c''. Channel lock: {"chan":N} parks the Wi-Fi hopper, 0 sweeps
+        // again. Transient; the push echoes "lock", so no config reply needed.
+        if (doc["chan"].is<int>()) {
+            setLockChannel(doc["chan"].as<int>());
+        }
+
         // 3c'. Attack-gear detection: {"attack":bool}. Off by default; gates the
         // pwnagotchi/deauth/karma detectors. Config reply so the app paints from
         // the device, like the beep mask.
