@@ -3373,7 +3373,7 @@
             if (!logSession) return;
             const sess = logSession;
             logSession = null;
-            try { localStorage.removeItem(LOG_SESSION_KEY); localStorage.setItem(LOG_PENDING_KEY, JSON.stringify(sess)); } catch (e) {}
+            try { localStorage.removeItem(LOG_SESSION_KEY); localStorage.setItem(LOG_PENDING_KEY, JSON.stringify(Object.assign({ parkedAt: Date.now() }, sess))); } catch (e) {}
             recordEnabled = !!sess.wasRecording;
             try { localStorage.setItem(RECORD_PREF_KEY, recordEnabled ? '1' : '0'); } catch (e) {}
             paintRecord();
@@ -3386,6 +3386,16 @@
             if (!sess) return;
             // Another board's boot numbers mean nothing here.
             if (sess.dev && cfgName && sess.dev !== cfgName) { showToast('Recording was on ' + sess.dev + ', not read back', '○'); return; }
+            // A blip (the 2026-12-01 USB -71, a quick replug) carries the
+            // recording on rather than ending it; the board logged throughout.
+            if (Date.now() - (sess.parkedAt || 0) < 60000) {
+                delete sess.parkedAt;
+                logSession = sess; recordEnabled = true;
+                try { localStorage.setItem(LOG_SESSION_KEY, JSON.stringify(sess)); localStorage.setItem(RECORD_PREF_KEY, '1'); } catch (e) {}
+                paintRecord(); paintLogSession();
+                showToast('Reconnected: still recording', '✓');
+                return;
+            }
             saveAlertLog(false, sess);
         }
 
@@ -4829,6 +4839,7 @@
                     console.warn('USB stream error:', ev && ev.message);
                     showToast('USB link lost — reconnect', '✕');
                     onDeviceDisconnected('usb stream error: ' + (ev && ev.message));
+                    setTimeout(reopenUsbQuietly, 1500);
                 }));
 
                 await window.UsbSerial.startReading({ portId });
@@ -4840,6 +4851,18 @@
                 updateConnectionUI(false);
                 showToast(friendlyError('USB connect', err), '✕');
             }
+        }
+
+        // 2026-12-01: a drop was ONE USB transaction error (kernel EPROTO -71,
+        // screen on, app in front) with the board still enumerated. Reopen
+        // once if it is still there; an unplug lists nothing and stays quiet.
+        // ponytail: one retry; loop with backoff if blips come in runs.
+        async function reopenUsbQuietly() {
+            if (usbPortId || connectionType) return;
+            try {
+                const { devices } = await window.UsbSerial.listDevices();
+                if ((devices || []).some(d => d.vendorId === USB_VID_ESPRESSIF && d.hasPermission)) connectNativeUsb();
+            } catch (e) {}
         }
 
         async function teardownUsb() {
@@ -5878,13 +5901,18 @@
                 }
                 // A dropped link ends the recording and parks it for readback.
                 {
-                    const ls = logSession, re = recordEnabled;
+                    const ls = logSession, re = recordEnabled, lsKey = localStorage.getItem(LOG_SESSION_KEY), rpKey = localStorage.getItem(RECORD_PREF_KEY);
                     logSession = { boot: 3, secs: 9, at: Date.now(), alerts0: 0, pins0: 0, wasRecording: false };
                     recordEnabled = true;
                     endLogSessionOnDrop();
                     const parked = JSON.parse(localStorage.getItem(LOG_PENDING_KEY) || 'null');
                     results.recEndsOnDrop = logSession === null && !recordEnabled && !!parked && parked.boot === 3 && parked.secs === 9;
+                    // ...and a reconnect within a minute carries it on.
+                    readPendingLog('');
+                    results.recResumesOnBlip = !!logSession && logSession.boot === 3 && recordEnabled && !localStorage.getItem(LOG_PENDING_KEY);
                     localStorage.removeItem(LOG_PENDING_KEY);
+                    if (lsKey === null) localStorage.removeItem(LOG_SESSION_KEY); else localStorage.setItem(LOG_SESSION_KEY, lsKey);
+                    if (rpKey !== null) localStorage.setItem(RECORD_PREF_KEY, rpKey);
                     logSession = ls; recordEnabled = re;
                 }
                 // Long-press copy: one line, no repeated words, no empty fields.
