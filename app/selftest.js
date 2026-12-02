@@ -587,6 +587,8 @@ if (/indexOf\(/.test(ssidRule)) flockFail.push('Flock SSID rule matches a substr
     if (!/confidence = 0;/.test(dc) || /noteAlert/.test(dc)) flockFail.push('noteDataClient must list only (confidence 0, no noteAlert)');
     if (!/scanAll \? WIFI_PROMIS_FILTER_MASK_DATA/.test(fw)) flockFail.push('DATA frames must be filtered in only while scanAll is on');
     if (/put\w*\("(lock|chan)"/.test(fw)) flockFail.push('channel lock must never be persisted');
+    // Hunt parks on the target's real channel, never the one a frame was heard on (2.4 GHz leakage).
+    if (/huntChannel\s*=\s*packet->rx_ctrl\.channel/.test(fw) || !/huntChannel = c;/.test(fw)) flockFail.push('huntChannel must come from parkChannelLocked(), not rx_ctrl.channel');
 }
 
 // BLE Remote ID is UUID 0xFFFA, app code 0x0D, a message counter, then the
@@ -617,7 +619,7 @@ console.log('[signalsweep self-test] Flock wildcard-probe signature intact: ok')
 // The 4 Hz hunt frame must reach a cable host too, not only BLE: over USB the
 // meter otherwise updates at the 1 Hz push rate.
 if (!/"hunt_rssi\\":%d\}"[\s\S]{0,400}?sendBleSerial\(buf\);[\s\S]{0,300}?sendUsbLine\(buf\)/.test(fw)) { console.log('FAIL: hunt frame is not mirrored to USB'); process.exit(1); }
-if (!/obj\["ch"\]\s*=\s*t\.wifiCh/.test(fw)) { console.log('FAIL: firmware does not emit "ch" (band badges)'); process.exit(1); }
+if (!/obj\["ch"\]\s*=\s*parkChannelLocked\(t\)/.test(fw)) { console.log('FAIL: firmware does not emit "ch" (band badges)'); process.exit(1); }
 // Band badges (Task 2): the app must ingest the channel it was just given.
 if (!/\bch:\s*t\.ch\b/.test(appSrc)) { console.log('FAIL: app.js does not ingest "ch"'); process.exit(1); }
 // Band badges (finding 1): the channel must come from the AP's own DS

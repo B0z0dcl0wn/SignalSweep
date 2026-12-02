@@ -2108,6 +2108,23 @@ static KarmaState karmaState;
 // the RSSI is the client's own -- a FromDS frame's RSSI is the AP's, and Hunt
 // would walk you to the router. Null / QoS-null keepalives count, which is
 // what catches an idle camera on its own VLAN.
+// The channel a target really uses. Caller holds watchersMutex. A client's own
+// wifiCh comes from data frames, which carry no DS element, so it is whatever
+// the radio was tuned to -- 2.4 GHz leakage makes it 5 or 7 for an AP on 6 --
+// and its AP's channel (from the AP's DS element) wins when the AP is tracked.
+// Hunt parked on that leaked channel (2026-12-01): it heard the target only
+// up close, then went silent as if it had switched off, and never recovered.
+static int parkChannelLocked(const WatcherTargetInfo& t) {
+    if (t.bssid[0] | t.bssid[1] | t.bssid[2] | t.bssid[3] | t.bssid[4] | t.bssid[5]) {
+        char b[20];
+        snprintf(b, sizeof(b), "%02X:%02X:%02X:%02X:%02X:%02X",
+                 t.bssid[0], t.bssid[1], t.bssid[2], t.bssid[3], t.bssid[4], t.bssid[5]);
+        for (const auto& ap : trackedTargets)
+            if (ap.wifiCh > 0 && ap.mac.equalsIgnoreCase(b)) return ap.wifiCh;
+    }
+    return t.wifiCh;
+}
+
 static void noteDataClient(const uint8_t* payload, const wifi_promiscuous_pkt_t* packet) {
     uint8_t ds = payload[1] & 0x03;
     const uint8_t* bss = payload + 4;
@@ -2123,7 +2140,6 @@ static void noteDataClient(const uint8_t* payload, const wifi_promiscuous_pkt_t*
         huntWifiRssiMs = millis();
         huntLastRssi = rssi;
         huntLastRssiMs = huntWifiRssiMs;
-        huntChannel = packet->rx_ctrl.channel;
     }
     if (xSemaphoreTake(watchersMutex, pdMS_TO_TICKS(10)) != pdTRUE) return;
     uint32_t now = millis();
@@ -2261,7 +2277,6 @@ static void watchersWifiPromiscuousCallback(void* buf, wifi_promiscuous_pkt_type
             huntWifiRssiMs = millis();
             huntLastRssi = rssi;
             huntLastRssiMs = huntWifiRssiMs;
-            huntChannel = packet->rx_ctrl.channel;
         }
         String cleanMac = "";
         for (size_t i = 0; i < mac.length(); i++) {
@@ -3032,6 +3047,19 @@ static void watchersPeriodicTask(void *pvParameters) {
         // it); not worth a lock on the 1 Hz path. Gap: this task is deleted
         // during a capture, so the breadcrumb freezes at the capture start.
         crashBreadcrumbTick((uint32_t)trackedTargets.size());
+
+        // Where the hopper parks for a hunt: never the channel a frame happened
+        // to be heard on (see parkChannelLocked), only the target's real one.
+        if (huntMac.length() > 0 && watchersMutex &&
+            xSemaphoreTake(watchersMutex, pdMS_TO_TICKS(20)) == pdTRUE) {
+            for (const auto& t : trackedTargets) {
+                if (!t.mac.equalsIgnoreCase(huntMac)) continue;
+                int c = parkChannelLocked(t);
+                if (c > 0) huntChannel = c;
+                break;
+            }
+            xSemaphoreGive(watchersMutex);
+        }
         bleScanTick();   // S3: restarts a scan round that failed to (mode_manager.cpp)
 
         // Sound anything the radios flagged since the last tick. Done here, off
@@ -3504,7 +3532,7 @@ String getWatchersTargetsJson() {
             if (t.blePublic)       obj["pub"] = 1;
             if (t.bleCompany >= 0) obj["cid"] = t.bleCompany;
             if (t.bleRing)         obj["ring"] = 1;   // the app offers Ring only here
-            if (t.wifiCh > 0)      obj["ch"]  = t.wifiCh;   // ~7-9 B, Wi-Fi rows only
+            if (t.wifiCh > 0)      obj["ch"]  = parkChannelLocked(t);   // ~7-9 B, Wi-Fi rows only
             // An associated client's network: the SSID of the AP it sends to,
             // looked up here because the AP's own row is often not in this push.
             if (t.bssid[0] | t.bssid[1] | t.bssid[2] | t.bssid[3] | t.bssid[4] | t.bssid[5]) {
@@ -3514,11 +3542,6 @@ String getWatchersTargetsJson() {
                 for (const auto& ap : trackedTargets) {
                     if (ap.ssid.length() > 0 && ap.mac.equalsIgnoreCase(b)) {
                         obj["net"] = ap.ssid;
-                        // A data frame has no DS element, so the client's own
-                        // wifiCh is the tuned channel and 2.4 GHz leakage makes
-                        // it 5 or 7 for an AP on 6. The AP's channel is the one
-                        // Lock ch must park on.
-                        if (ap.wifiCh > 0) obj["ch"] = ap.wifiCh;
                         break;
                     }
                 }
