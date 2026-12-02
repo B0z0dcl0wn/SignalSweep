@@ -220,6 +220,23 @@
                 if (n.startsWith(p) && !/[a-z0-9]/.test(n.charAt(p.length))) return { brand, kind: kind || '', chip: !!chip, vendor: v };
             return { brand: v, kind: '', chip: false, vendor: v };
         }
+        // Makers whose line is mostly cameras. A HINT, never a detection: the
+        // 2026-10-10 home test proved an address can't tell a camera from a
+        // plug, so the row says who made it and the user decides. Registry
+        // prefixes on a word boundary; a trailing '$' means the whole name
+        // ("Ring", not "Ring Solutions"). Broad makers (Amazon, Google, TP-Link,
+        // Ubiquiti, Anker/eufy) are out on purpose. selftest checks each resolves.
+        const CAMERA_MAKERS = ['wyze labs', 'hangzhou hikvision', 'zhejiang dahua', 'reolink',
+            'arlo technology', 'ring$', 'hangzhou ezviz', 'lorex', 'swann communications', 'amcrest',
+            'night owl', 'zmodo', 'zhejiang uniview', 'vivotek', 'mobotix', 'axis communications',
+            'hanwha vision', 'samsung techwin', 'canary connect', 'simplisafe', 'shanghai imilab'];
+        function cameraMaker(m) {
+            const n = vendorOf(m).toLowerCase();
+            return !!n && CAMERA_MAKERS.some(function (p) {
+                return p.endsWith('$') ? n === p.slice(0, -1)
+                                       : n.startsWith(p) && !/[a-z0-9]/.test(n.charAt(p.length));
+            });
+        }
         // The row's title when the device has no name, SSID or rule.
         function guessTitle(g) {
             if (!g) return '';
@@ -867,6 +884,7 @@
                                 ' <span class="scope-cat" style="color:' + cat.color + '">' + esc(cat.label) + '</span>') +
                             (unmatched ? '<span class="unmatched-tag">no match</span>' : '') +
                             (weak ? '<span class="unmatched-tag">weak hint</span>' : '') +
+                            (cameraMaker(m) ? '<span class="unmatched-tag">maker sells cameras</span>' : '') +
                             (ignoredMacs.has(String(m.mac).toUpperCase()) ? '<span class="unmatched-tag">ignored</span>' : '') +
                             (faded ? '<span class="unmatched-tag">' + agoS + ' s ago</span>' : '') +
                             (m.tier && !unmatched && !weak ? '<span class="tier-badge" style="color:' + cat.color + '">' + esc(m.tier) + '</span>' : '') +
@@ -975,8 +993,10 @@
                     const k = e[0], us = e[1];
                     const aps = us.filter(function (u) { return u.members.some(function (m) { return m.ap === 1; }); }).length;
                     const rest = us.length - aps;
+                    const cams = us.filter(function (u) { return u.members.some(cameraMaker); }).length;
                     const sub = [aps ? aps + (aps > 1 ? ' APs' : ' AP') : '',
-                                 rest ? rest + (rest > 1 ? ' clients' : ' client') : ''].filter(Boolean).join(' · ');
+                                 rest ? rest + (rest > 1 ? ' clients' : ' client') : '',
+                                 cams ? cams + ' from camera makers' : ''].filter(Boolean).join(' · ');
                     const open = expandedNets.has(k) || us.some(isHunted);
                     return '<button class="scope-act net-head' + (open ? ' on' : '') + '" data-act="net" data-net="' + esc(k) + '">' +
                         (open ? '▾ ' : '▸ ') + (k ? esc(k) : 'No network name') +

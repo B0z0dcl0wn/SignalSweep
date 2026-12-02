@@ -455,6 +455,12 @@ console.log('[signalsweep self-test] vendor lists ship: ok');
     const prefixes = [...block.matchAll(/\['([^']+)', '/g)].map(x => x[1]);
     const dead = prefixes.filter(p => !names.some(n => n.startsWith(p) && !/[a-z0-9]/.test(n.charAt(p.length))));
     if (prefixes.length < 40 || dead.length) { console.log('FAIL: brand prefixes', prefixes.length, 'dead:', dead); process.exit(1); }
+    // Camera-maker hints resolve the same way ('$' = the whole name).
+    const camBlock = (appSrc.match(/const CAMERA_MAKERS = \[([\s\S]*?)\];/) || [])[1] || '';
+    const cams = [...camBlock.matchAll(/'([^']+)'/g)].map(x => x[1]);
+    const camDead = cams.filter(p => p.endsWith('$') ? !names.includes(p.slice(0, -1))
+        : !names.some(n => n.startsWith(p) && !/[a-z0-9]/.test(n.charAt(p.length))));
+    if (cams.length < 15 || camDead.length) { console.log('FAIL: camera makers', cams.length, 'dead:', camDead); process.exit(1); }
     // Firmware labels are label-only: bleRole() is called only where no rule matched.
     const fwSrc = readFileSync(new URL('../firmware/src/mode_watchers_watch.cpp', import.meta.url), 'utf8');
     if (!/matchedRule\.length\(\) == 0\) \{[\s\S]{0,400}?bleRole\(advertisedDevice\)/.test(fwSrc)) {
