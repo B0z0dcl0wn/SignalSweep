@@ -280,6 +280,9 @@ static bool huntAudible = false;
 static volatile int huntWifiRssi = 0;
 static volatile uint32_t huntWifiRssiMs = 0;
 static volatile int huntChannel = 0;
+// A Wi-Fi hunt holds the BLE scan off (see the 1 Hz task). Only that task
+// writes it; performRing() reads it so a ring does not restart the scan.
+static bool huntPausedBle = false;
 // Operator's channel lock ({"chan":N}, 0 = sweep). Parks the hopper like a
 // Wi-Fi hunt does, so every frame on that channel is heard -- an idle camera's
 // keepalives in seconds instead of one dwell in twenty-odd. TRANSIENT on
@@ -3012,7 +3015,7 @@ static void performRing(const String& mac) {
     }
     ESP_LOGI(TAG, "Ring %s: %s", mac.c_str(), ok ? "sent" : "failed");
 
-    pauseBle(false);
+    if (!huntPausedBle && getBleScanOn()) pauseBle(false);
     // Tell the phone whether the write landed, so its toast is not a guess.
     sendBleSerial("{\"ring\":\"" + mac + "\",\"ok\":" + (ok ? "true" : "false") + "}");
 }
@@ -3052,15 +3055,28 @@ static void watchersPeriodicTask(void *pvParameters) {
 
         // Where the hopper parks for a hunt: never the channel a frame happened
         // to be heard on (see parkChannelLocked), only the target's real one.
+        bool wifiHunt = false;
         if (huntMac.length() > 0 && watchersMutex &&
             xSemaphoreTake(watchersMutex, pdMS_TO_TICKS(20)) == pdTRUE) {
             for (const auto& t : trackedTargets) {
                 if (!t.mac.equalsIgnoreCase(huntMac)) continue;
                 int c = parkChannelLocked(t);
                 if (c > 0) huntChannel = c;
+                wifiHunt = t.protocol == "WiFi";
                 break;
             }
             xSemaphoreGive(watchersMutex);
+        }
+        // A Wi-Fi-only hunt gets the whole radio: the BLE scan took about half
+        // the airtime. Bench 2026-12-02 (C5, COM15), hunted row heard <2 s ago:
+        // a 1 frame/s Kali client 50% -> 92%, three real clients 29/66/81% ->
+        // 49/90/94%. The GATT link to the phone is not the scan; it stays up.
+        // A BLE hunt keeps Wi-Fi on: pausing it bought nothing (scan window is
+        // fixed). Never resumes a scan the operator switched off.
+        if (wifiHunt != huntPausedBle) {
+            if (wifiHunt) pauseBle(true);
+            else if (getBleScanOn()) pauseBle(false);
+            huntPausedBle = wifiHunt;
         }
         bleScanTick();   // S3: restarts a scan round that failed to (mode_manager.cpp)
 

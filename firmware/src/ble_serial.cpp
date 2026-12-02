@@ -145,6 +145,7 @@ void applyRandomMac() {
 // second every time you ring a tracker. Not persisted, like scan_all — a reboot
 // always comes back with both radios scanning.
 static bool bleScanOn  = true;
+bool getBleScanOn() { return bleScanOn; }
 static bool wifiScanOn = true;
 
 // CMD:SIGS is answered from bleSerialTick(), not from the router — see the

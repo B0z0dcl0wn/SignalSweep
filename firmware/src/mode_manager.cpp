@@ -118,6 +118,10 @@ void pauseBle(bool pause) {
         bleScanStop();
         ESP_LOGI(TAG, "BLE Scanning paused");
     } else {
+        // bleScanStart() clears results, which is only safe while nothing
+        // scans; a second resume (CMD:BLE_SCAN:ON twice, hunt end after a
+        // manual ON) must not reach it.
+        if (NimBLEDevice::getScan()->isScanning()) return;
         bleScanStart();
         ESP_LOGI(TAG, "BLE Scanning resumed");
     }

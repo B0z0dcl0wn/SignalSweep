@@ -589,6 +589,7 @@ if (/indexOf\(/.test(ssidRule)) flockFail.push('Flock SSID rule matches a substr
     if (/put\w*\("(lock|chan)"/.test(fw)) flockFail.push('channel lock must never be persisted');
     // Hunt parks on the target's real channel, never the one a frame was heard on (2.4 GHz leakage).
     if (/huntChannel\s*=\s*packet->rx_ctrl\.channel/.test(fw) || !/huntChannel = c;/.test(fw)) flockFail.push('huntChannel must come from parkChannelLocked(), not rx_ctrl.channel');
+    if (!/if \(wifiHunt\) pauseBle\(true\);\s*else if \(getBleScanOn\(\)\) pauseBle\(false\);/.test(fw) || !/if \(!huntPausedBle && getBleScanOn\(\)\) pauseBle\(false\);/.test(fw)) flockFail.push('a Wi-Fi hunt must pause the BLE scan, and neither it nor a ring may resume a scan the operator turned off');
 }
 
 // BLE Remote ID is UUID 0xFFFA, app code 0x0D, a message counter, then the
