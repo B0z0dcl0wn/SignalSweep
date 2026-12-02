@@ -362,6 +362,22 @@
             }
         }
 
+        // Long-press a row: copy one line about it (buyer request). Android
+        // fires contextmenu on a long-press; nothing else here uses it.
+        function rowCopyText(m) {
+            return [m.name || m.ssid || m.rule || '', m.mac, vendorOf(m), m.rule || '',
+                    m.rssi != null ? m.rssi + ' dBm' : '', m.ch ? 'ch ' + m.ch : '']
+                .filter(Boolean).filter(function (v, i, a) { return a.indexOf(v) === i; }).join(' · ');
+        }
+        document.addEventListener('contextmenu', (e) => {
+            const r = e.target.closest && e.target.closest('#targets-list [data-copy]');
+            const m = r && liveMatches[r.dataset.copy];
+            if (!m) return;
+            e.preventDefault();
+            const txt = rowCopyText(m);
+            Promise.resolve(navigator.clipboard && navigator.clipboard.writeText(txt))
+                .then(() => showToast('Copied ' + m.mac, '✓'), () => showToast('Copy failed', '✕'));
+        });
         document.addEventListener('click', (e) => {
             const t = e.target.closest('#tabbar button');
             if (t) { showTab(t.dataset.tab); return; }
@@ -883,6 +899,7 @@
                         (ignoredMacs.has(String(m.mac).toUpperCase()) ? ' ignored' : '') +
                         (isHunted ? ' hunted' : '') +
                         '"' + (expandable ? ' data-expand="' + esc(m.mac) + '"' : '') +
+                        ' data-copy="' + esc(m.mac) + '"' +
                         ' style="border-left:4px solid ' + cat.color + '">' +
                     '<div class="scope-main">' +
                         '<div class="scope-title">' + radioBadges(m.protocol, m.ap, m.ch) + (extraBadges || '') +
@@ -5849,6 +5866,9 @@
                     results.recPausedPaint = !bar || bar.classList.contains('paused') && /not connected/.test(rd.textContent);
                     logSession = ls; connectionType = ct; paintLogSession();
                 }
+                // Long-press copy: one line, no repeated words, no empty fields.
+                results.rowCopy = rowCopyText({ mac: '02:00:00:00:00:01', name: 'Cam', rule: 'Cam', rssi: -60, ch: 6 })
+                    === 'Cam · 02:00:00:00:00:01 · -60 dBm · ch 6';
                 // Rank RSSI moves only on an 8 dB change.
                 {
                     const m = { mac: 'RK:00', rssi: -60 };
