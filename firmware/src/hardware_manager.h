@@ -62,6 +62,9 @@ void updateGeigerRssi(int rssi);
  * @param initialRssi optional initial RSSI value
  */
 void setGeigerTargetLock(bool locked, int initialRssi = -90);
+// A hunt is set (heard or not). Not heard: the bar sweeps "searching" instead
+// of the idle heartbeat, which read as "the hunt stopped" (field, 2026-12-01).
+void setHuntArmed(bool armed);
 
 /**
  * @brief Set global buzzer enabled / mute state

@@ -802,6 +802,8 @@
         .rec.live .rec-btn { background:none; border:0; color:var(--accent-red); padding:0;
             min-height:0; animation:recpulse 2s ease-in-out infinite; }
         @keyframes recpulse { 50% { opacity:0.45; } }
+        .rec.live.paused { background:var(--ss-panel); border-color:var(--ss-line); }
+        .rec.live.paused .rec-btn { color:var(--ss-dim); animation:none; }
         .rec-read { flex:1; min-width:0; font-size:0.76rem; line-height:1.35;
             color:var(--ss-dim); overflow:hidden; }
         .rec-stop { flex:none; min-height:44px; padding:0 16px; border-radius:10px;

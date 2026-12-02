@@ -269,7 +269,7 @@
         // its last advert, and stamping every push "now" kept a camera half a
         // mile back on screen at the RSSI it had beside you.
         const LIVE_STALE_MS = 30000; // board stops reporting at 30 s too
-        const LIVE_FADE_MS = 8000;   // unheard this long: dimmed, sunk, "Ns ago"
+        const LIVE_FADE_MS = 8000;   // unheard this long: dimmed in place, "Ns ago"
 
         function ingestTargets(targets) {
             const now = Date.now();
@@ -553,6 +553,15 @@
         }
 
         // Live rows: heard recently, matching the current lens, strongest first.
+        // The RSSI a row is ranked by moves only on an 8 dB change, so a row
+        // sitting on a 5 dB bucket edge stops hopping between two slots.
+        // Cleared with liveMatches (clearLiveState).
+        let rankAt = {};
+        function rankRssi(m) {
+            const r = Number(m.rssi) || -999, k = String(m.mac).toUpperCase();
+            if (rankAt[k] === undefined || Math.abs(r - rankAt[k]) >= 8) rankAt[k] = r;
+            return rankAt[k];
+        }
         function liveRows(forLens) {
             const now = Date.now();
             const k = forLens || lens;
@@ -583,11 +592,11 @@
                     // a flood is 90 fakes at one RSSI, and its own row sank among them.
                     const sa = /\s/.test(String(a.mac)), sb = /\s/.test(String(b.mac));
                     if (sa !== sb) return sa ? -1 : 1;
-                    // Something you have left behind sinks below what is here now.
-                    const fa = now - a.ts >= LIVE_FADE_MS, fb = now - b.ts >= LIVE_FADE_MS;
-                    if (fa !== fb) return fa ? 1 : -1;
-                    const ba = Math.round((Number(a.rssi) || -999) / 5);
-                    const bb = Math.round((Number(b.rssi) || -999) / 5);
+                    // No fade sink: a client heard a quarter of the time crossed
+                    // LIVE_FADE_MS every few seconds and sank, then jumped back
+                    // (field, 2026-12-01). Faded rows dim in place instead.
+                    const ba = Math.round(rankRssi(a) / 5);
+                    const bb = Math.round(rankRssi(b) / 5);
                     if (ba !== bb) return bb - ba;
                     return String(a.mac) < String(b.mac) ? -1 : 1;
                 });
@@ -988,7 +997,9 @@
                 return !!huntMac && u.members.some(function (m) { return String(m.mac).toUpperCase() === huntMac.toUpperCase(); });
             };
             return Array.from(nets.entries())
-                .sort(function (a, b) { return (!a[0]) - (!b[0]) || b[1].length - a[1].length || a[0].localeCompare(b[0]); })
+                // Named first, then by name. Never by count: counts change every
+                // push and the headers swapped places while you read them.
+                .sort(function (a, b) { return (!a[0]) - (!b[0]) || a[0].localeCompare(b[0]); })
                 .map(function (e) {
                     const k = e[0], us = e[1];
                     const aps = us.filter(function (u) { return u.members.some(function (m) { return m.ap === 1; }); }).length;
@@ -3268,6 +3279,15 @@
                     : 'Connect the board to record an outing.';
                 return;
             }
+            // A session survives a disconnect (the board keeps logging and
+            // the bookmark stays good), but the bar must not claim it is
+            // recording live: no pins, no readback until the link is back.
+            bar.classList.toggle('paused', !connectionType);
+            if (!connectionType) {
+                b.textContent = '❚❚ REC';
+                read.textContent = 'Board not connected. It keeps logging; reconnect to pin, or to stop and read back.';
+                return;
+            }
             // m:ss, not fmtUptime's "4m": a recording that reads "0m" for its
             // first whole minute looks like it did not start.
             const secs = Math.max(0, Math.floor((Date.now() - logSession.at) / 1000));
@@ -4521,7 +4541,7 @@
                 });
                 // Picking a board the OS is already connected to throws; that
                 // is success, not failure.
-                try { await window.BleClient.connect(device.deviceId, () => onDeviceDisconnected()); } catch (e) { /* already connected */ }
+                try { await window.BleClient.connect(device.deviceId, () => onDeviceDisconnected('ble link dropped')); } catch (e) { /* already connected */ }
                 bleDevice = device;
                 await subscribeNative(device.deviceId);
                 rememberDevice(device.deviceId);
@@ -4576,7 +4596,7 @@
                     if (connectionType !== 'BLE' || !bleDevice) {
                         // A recreated page gets a fresh plugin with no GATT client
                         // of its own; connect() first (already-connected is success).
-                        try { await window.BleClient.connect(device.deviceId, () => onDeviceDisconnected()); } catch (e) {}
+                        try { await window.BleClient.connect(device.deviceId, () => onDeviceDisconnected('ble link dropped')); } catch (e) {}
                         bleDevice = device;
                         await subscribeNative(device.deviceId);
                         wantConnection = true;
@@ -4584,7 +4604,7 @@
                         updateConnectionUI(true, 'BLE');
                     }
                 } else if (connectionType === 'BLE') {
-                    onDeviceDisconnected();
+                    onDeviceDisconnected('ble gone on resume');
                 }
             } catch (e) {
                 console.warn('reconcileConnection error:', e);
@@ -4767,7 +4787,7 @@
                 }));
                 usbListeners.push(await window.UsbSerial.addListener('detached', () => {
                     showToast('USB device unplugged', '✕');
-                    onDeviceDisconnected();
+                    onDeviceDisconnected('usb detached');
                 }));
                 // The plugin discards its reader on a stream error, so no more
                 // data will ever arrive. Only warning here left the app showing
@@ -4775,7 +4795,7 @@
                 usbListeners.push(await window.UsbSerial.addListener('error', (ev) => {
                     console.warn('USB stream error:', ev && ev.message);
                     showToast('USB link lost — reconnect', '✕');
-                    onDeviceDisconnected();
+                    onDeviceDisconnected('usb stream error: ' + (ev && ev.message));
                 }));
 
                 await window.UsbSerial.startReading({ portId });
@@ -4855,7 +4875,7 @@
             } catch (err) {
                 console.error('Serial read loop error:', err);
             } finally {
-                onDeviceDisconnected();
+                onDeviceDisconnected('serial read ended');
             }
         }
 
@@ -5014,7 +5034,7 @@
             }
             if (port) { try { await port.close(); } catch (e) { console.warn('serial close failed', e); } }
             serialPort = null;
-            onDeviceDisconnected();
+            onDeviceDisconnected('user disconnect');
         }
 
         // ---- Auto-reconnect (BLE only) ----
@@ -5054,7 +5074,7 @@
                     } catch (e) {}
                     if (!id) { try { id = localStorage.getItem(LAST_DEVICE_KEY); } catch (e) {} }
                     if (!id) return false;
-                    await window.BleClient.connect(id, () => onDeviceDisconnected());
+                    await window.BleClient.connect(id, () => onDeviceDisconnected('ble link dropped'));
                     await subscribeNative(id);
                     bleDevice = { deviceId: id };
                     updateConnectionUI(true, 'BLE');
@@ -5067,7 +5087,19 @@
             }
             return false;
         }
-        function onDeviceDisconnected() {
+        // Why the link went, kept across reloads: a field drive dropped the
+        // link over and over with the cable attached and the board alive, and
+        // nothing said which path fired (2026-12-01). Read it back over CDP:
+        // localStorage.getItem('ssDisc'). Reasons and times only, no device data.
+        function noteDisconnect(why) {
+            try {
+                const a = JSON.parse(localStorage.getItem('ssDisc') || '[]');
+                a.push([new Date().toISOString(), connectionType || '-', why || '?']);
+                localStorage.setItem('ssDisc', JSON.stringify(a.slice(-40)));
+            } catch (e) {}
+        }
+        function onDeviceDisconnected(why) {
+            noteDisconnect(why);
             bleDevice = null; gattServer = null; rxCharacteristic = null; txCharacteristic = null;
             serialPort = null; serialReader = null; serialWriter = null;
             // Fire and forget: the cable may already be gone, in which case
@@ -5106,6 +5138,7 @@
             // next attempt on "a readback is already running".
             if (logRx) logRx.fail('disconnected');
             liveMatches = {};
+            rankAt = {};
             mapFix = null;
             huntMac = '';
             huntTrace = [];
@@ -5805,6 +5838,23 @@
                     results.noPinForHints = pinsCache.length === 2 && consentQueue.length === 2;
                     pinKey = k; getFix = realFix; sightFix = null; pinAuto = new Set();
                     recordEnabled = false; consentQueue = []; handledMacs.clear();
+                }
+                // A recording with no link says so instead of pulsing REC.
+                {
+                    const ls = logSession, ct = connectionType;
+                    logSession = { boot: 1, secs: 0, at: Date.now(), alerts0: 0, pins0: 0 }; connectionType = null;
+                    paintLogSession();
+                    const bar = document.getElementById('rec-bar'), rd = document.getElementById('rec-read');
+                    // No DOM under node (selftest.js checks the source there); real on the phone.
+                    results.recPausedPaint = !bar || bar.classList.contains('paused') && /not connected/.test(rd.textContent);
+                    logSession = ls; connectionType = ct; paintLogSession();
+                }
+                // Rank RSSI moves only on an 8 dB change.
+                {
+                    const m = { mac: 'RK:00', rssi: -60 };
+                    const a = rankRssi(m); m.rssi = -66; const b = rankRssi(m); m.rssi = -69; const c = rankRssi(m);
+                    delete rankAt['RK:00'];
+                    results.stableRank = a === -60 && b === -60 && c === -69;
                 }
                 // Only confirmed cameras with a fix become OSM nodes.
                 results.findOsmTags =

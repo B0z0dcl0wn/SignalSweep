@@ -2748,6 +2748,7 @@ void restoreWatchersState() {
     attackDetect = atk;
     huntMac = mac;
     huntMac.toUpperCase();
+    setHuntArmed(huntMac.length() > 0);
     if (huntMac.length() > 0) {
         // Armed, but silent until the target is actually heard — see the
         // recency check in the 1 Hz task. Clicking on boot for something that
@@ -2947,6 +2948,7 @@ void setHuntTarget(const String& mac) {
     huntWifiRssiMs = 0;
     pendingAlertConf = 0;   // an alert queued just before the lock must not sound under it
     setGeigerTargetLock(false);
+    setHuntArmed(huntMac.length() > 0);
     ESP_LOGI(TAG, "%s", huntMac.length() > 0
              ? ("Hunting " + huntMac).c_str() : "Hunt cleared");
 }
