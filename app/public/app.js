@@ -445,6 +445,11 @@
             // bleRole: "Google Fast Pair accessory"), which carries none and
             // matched nothing -- calling that a hint oversold it.
             if (!m.type) return m.confidence ? 'weak' : 'none';
+            // A category under the list threshold is a hint, not a match: the
+            // 35 community Flock OUIs score 30 and are shared with consumer
+            // Wi-Fi modules, so with the filter off they listed as ALPRs and
+            // auto-pinned a Molekule air purifier on a 2026-12-01 drive.
+            if (!(m.confidence >= 60)) return 'weak';
             return categoryOf(m.type).key;
         }
         // A row's category. A label-only row ("Google: Android / Google
@@ -2130,7 +2135,10 @@
             // With the filter off the device reports everything it hears, and
             // without this the app would ask permission to pin every phone on
             // the street. Pins are for things that actually matched.
-            if (!match.type && !match.rule) return;
+            // Weak hints and label-only rows ("Apple: iPhone") never ask: one
+            // filter-off drive with "always" tapped pinned 4,635 passers-by.
+            const band = bandOf(match);
+            if (band === 'none' || band === 'weak') return;
             // Before handledMacs, so a device the filter skipped is still
             // offered if the filter widens later.
             // Before handledMacs for the same reason: un-muting a category must
@@ -5281,6 +5289,9 @@
                     catOf({ rule: 'Lite-On Vendor IE (weak)', confidence: 30 }).key !== 'none';
                 results.weakIsNotACamera = bandOf(liveMatches['CC:00:02']) === 'weak' &&
                                            liveRows('alpr').length === 1;
+                // A shared-module Flock OUI (30) is a hint, not an ALPR.
+                results.lowTypedIsWeak = bandOf({ type: 'Flock Safety', rule: 'Flock Safety MAC', confidence: 30 }) === 'weak' &&
+                                         bandOf({ type: 'Flock Safety', confidence: 60 }) === 'alpr';
                 results.ssidCarried = liveMatches['CC:00:02'].ssid === 'NestCam_5G';
 
                 setRadio('WiFi');
@@ -5693,6 +5704,13 @@
                     getFix = () => Promise.resolve({ lat: 1, lng: 2, acc: 5 });
                     ingestTargets([{ mac: 'EE:00:04', type: 'Tracker', rssi: -60, confidence: 80 }]);
                     results.pinAutoFallsBack = pinsCache.length === 2 && consentQueue.length === 2;
+                    // Weak hints and label-only rows never pin or ask, even with auto on.
+                    pinAuto = new Set(['none', 'other', 'alpr']);
+                    ingestTargets([{ mac: 'EE:00:05', type: 'Flock Safety', matched_rule: 'Flock Safety MAC', rssi: -90, confidence: 30 },
+                                   { mac: 'EE:00:06', matched_rule: 'Apple: iPhone/iPad/Mac', rssi: -70 },
+                                   { mac: 'EE:00:07', matched_rule: 'Lite-On Vendor IE (weak)', rssi: -70, confidence: 30 }]);
+                    await new Promise(r => setTimeout(r, 30));
+                    results.noPinForHints = pinsCache.length === 2 && consentQueue.length === 2;
                     pinKey = k; getFix = realFix; sightFix = null; pinAuto = new Set();
                     recordEnabled = false; consentQueue = []; handledMacs.clear();
                 }
