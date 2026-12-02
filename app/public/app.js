@@ -894,9 +894,8 @@
                 '</div>';
             }
 
-            let html = '';
-            for (const u of groupSiblings(rows)) {
-                if (u.members.length === 1) { html += rowHtml(u.members[0]); continue; }
+            function unitHtml(u) {
+                if (u.members.length === 1) return rowHtml(u.members[0]);
                 const lead = unitLead(u.members);
                 const hunted = !!huntMac && u.members.some(function (m) { return String(m.mac).toUpperCase() === huntMac.toUpperCase(); });
                 const open = hunted || expandedGroups.has(u.key);
@@ -935,9 +934,55 @@
                             ' <span class="mono">' + esc(m.mac) + '</span> \u00b7 <span class="mono">' + esc(m.rssi) + ' dBm</span>' +
                             actionRow(m, mc) + '</div>';
                     }).join('') + '</div>' : '');
-                html += rowHtml(leadForRow, extraBadges, extraHtml, true, hunted);
+                return rowHtml(leadForRow, extraBadges, extraHtml, true, hunted);
             }
-            list.innerHTML = html;
+            const units = groupSiblings(rows);
+            list.innerHTML = (radio === 'WiFi' && wifiRole === 'any')
+                ? networksHtml(units, unitHtml) : units.map(unitHtml).join('');
+        }
+
+        // The Wi-Fi view groups units by network: an AP by its own SSID, a
+        // client by the SSID the board resolved for it (net). In a rental the
+        // thing worth seeing is a network made of cameras, not one camera row
+        // among sixty. Headers start closed; the hunted unit's network is held
+        // open. ponytail: no AP/client sub-order or per-network channel yet.
+        let expandedNets = new Set();   // network names opened; memory only
+        // Every network a unit belongs to: one access point box often serves
+        // several SSIDs (the bench Ubiquiti carries DaVinci and Frida), and it
+        // belongs under each of them.
+        function netsOf(u) {
+            const names = [];
+            u.members.forEach(function (m) {
+                const n = m.ap === 1 ? m.ssid : m.net;
+                if (n && names.indexOf(n) < 0) names.push(n);
+            });
+            return names.length ? names : [''];
+        }
+        function networksHtml(units, unitHtml) {
+            const nets = new Map();
+            units.forEach(function (u) {
+                netsOf(u).forEach(function (k) {
+                    if (!nets.has(k)) nets.set(k, []);
+                    nets.get(k).push(u);
+                });
+            });
+            const isHunted = function (u) {
+                return !!huntMac && u.members.some(function (m) { return String(m.mac).toUpperCase() === huntMac.toUpperCase(); });
+            };
+            return Array.from(nets.entries())
+                .sort(function (a, b) { return (!a[0]) - (!b[0]) || b[1].length - a[1].length || a[0].localeCompare(b[0]); })
+                .map(function (e) {
+                    const k = e[0], us = e[1];
+                    const aps = us.filter(function (u) { return u.members.some(function (m) { return m.ap === 1; }); }).length;
+                    const rest = us.length - aps;
+                    const sub = [aps ? aps + (aps > 1 ? ' APs' : ' AP') : '',
+                                 rest ? rest + (rest > 1 ? ' clients' : ' client') : ''].filter(Boolean).join(' · ');
+                    const open = expandedNets.has(k) || us.some(isHunted);
+                    return '<button class="scope-act net-head' + (open ? ' on' : '') + '" data-act="net" data-net="' + esc(k) + '">' +
+                        (open ? '▾ ' : '▸ ') + (k ? esc(k) : 'No network name') +
+                        '<span class="net-sub">' + sub + '</span></button>' +
+                        (open ? us.map(unitHtml).join('') : '');
+                }).join('');
         }
 
         // ---- Hunt / Ring ----------------------------------------------------
@@ -1216,6 +1261,12 @@
             if (act.getAttribute('data-act') === 'expand') {
                 const g = act.getAttribute('data-group');
                 if (expandedGroups.has(g)) expandedGroups.delete(g); else expandedGroups.add(g);
+                renderScope();
+                return;
+            }
+            if (act.getAttribute('data-act') === 'net') {
+                const k = act.getAttribute('data-net');
+                if (expandedNets.has(k)) expandedNets.delete(k); else expandedNets.add(k);
                 renderScope();
                 return;
             }
@@ -5040,6 +5091,7 @@
             huntTrace = [];
             expandedGroups = new Set();
             expandedRows = new Set();
+            expandedNets = new Set();
             // Per link, not per app session: a bad stretch on the last board
             // must not paint "updates lost" over the next one.
             rxOk = 0; rxDropped = 0;
@@ -5297,6 +5349,21 @@
                 results.lowTypedIsWeak = bandOf({ type: 'Flock Safety', rule: 'Flock Safety MAC', confidence: 30 }) === 'weak' &&
                                          bandOf({ type: 'Flock Safety', confidence: 60 }) === 'alpr';
                 results.ssidCarried = liveMatches['CC:00:02'].ssid === 'NestCam_5G';
+                {   // Wi-Fi view groups by network; unnamed last; closed until tapped.
+                    const u = function (mac, o) { return { key: mac, members: [Object.assign({ mac: mac }, o)] }; };
+                    const multi = { key: 'N5', members: [{ mac: 'N5', ap: 1, ssid: 'DaVinci' }, { mac: 'N6', ap: 1, ssid: 'Frida' }] };
+                    const units = [u('N1', { ap: 0 }), u('N2', { ap: 1, ssid: 'Frida' }), multi,
+                                   u('N3', { ap: 0, net: 'Frida' }), u('N4', { ap: 0, net: 'Frida' })];
+                    const stub = function (x) { return '[' + x.key + ']'; };
+                    const shut = networksHtml(units, stub);
+                    expandedNets.add('Frida');
+                    const opened = networksHtml(units, stub);
+                    expandedNets = new Set();
+                    results.networksGroup = shut.indexOf('[') === -1 &&
+                        shut.indexOf('Frida') < shut.indexOf('No network name') &&
+                        shut.indexOf('2 APs · 2 clients') > 0 && shut.indexOf('DaVinci') > 0 &&
+                        opened.indexOf('[N2][N5][N3][N4]') > 0 && opened.indexOf('[N1]') === -1;
+                }
 
                 setRadio('WiFi');
                 results.radioWifi = liveRows('all').length === 2;
