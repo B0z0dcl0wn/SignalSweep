@@ -2139,6 +2139,10 @@
             // filter-off drive with "always" tapped pinned 4,635 passers-by.
             const band = bandOf(match);
             if (band === 'none' || band === 'weak') return;
+            // Only what clears the board's beep line (CONF_ALERT_MIN): the phone
+            // must never claim more than the buzzer does. A list-only 60 (the
+            // Flock wildcard probe, a Find My device) is shown, never pinned.
+            if (!(match.confidence >= 70)) return;
             // Before handledMacs, so a device the filter skipped is still
             // offered if the filter widens later.
             // Before handledMacs for the same reason: un-muting a category must
@@ -5708,7 +5712,8 @@
                     pinAuto = new Set(['none', 'other', 'alpr']);
                     ingestTargets([{ mac: 'EE:00:05', type: 'Flock Safety', matched_rule: 'Flock Safety MAC', rssi: -90, confidence: 30 },
                                    { mac: 'EE:00:06', matched_rule: 'Apple: iPhone/iPad/Mac', rssi: -70 },
-                                   { mac: 'EE:00:07', matched_rule: 'Lite-On Vendor IE (weak)', rssi: -70, confidence: 30 }]);
+                                   { mac: 'EE:00:07', matched_rule: 'Lite-On Vendor IE (weak)', rssi: -70, confidence: 30 },
+                                   { mac: 'EE:00:08', type: 'Flock Safety', matched_rule: 'Flock wildcard probe', rssi: -90, confidence: 60 }]);
                     await new Promise(r => setTimeout(r, 30));
                     results.noPinForHints = pinsCache.length === 2 && consentQueue.length === 2;
                     pinKey = k; getFix = realFix; sightFix = null; pinAuto = new Set();
