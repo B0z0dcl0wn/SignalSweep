@@ -4,6 +4,45 @@ All notable changes to SignalSweep are recorded here.
 
 ## [Unreleased]
 
+### Added -- See the clients on every network, then hunt them down
+
+With the filter off the board now also hears Wi-Fi data frames, so devices that are connected to a network and never probe show up: a camera on its own VLAN still sends a keepalive. Field verdict from the first test: "feels like kismet or airodump, on a phone".
+
+- **Clients come from client-sent frames only** (ToDS=1, FromDS=0). A frame from the access point carries the router's signal, and Hunt would walk you to the router. Clients are list-only (confidence 0): they never beep, never pin and never reach the alert log.
+- **Each client row carries `net`**, the SSID of its access point, resolved on the board because the AP row is often not in the same push. **Trap: a client's channel must be its AP's.** Data frames carry no channel element, so the tuned channel leaked through: clients of an AP on 6 reported 5 and 7.
+- **The Wi-Fi view is grouped by network**: one header per SSID with its AP and client counts, tap to open. A box serving several SSIDs sits under each. The hunted device's network stays open.
+- **Lock ch N** (`{"chan":N}`, 0 sweeps again) parks the hopper on one channel. It is never persisted: a car board that booted locked would be deaf to every other channel with nothing to show for it. A banner shows while locked, and Wi-Fi rows from other channels are hidden.
+- **A "maker sells cameras" hint** on rows whose registry maker mostly sells cameras (Wyze, Hikvision, Reolink, Arlo, Ring ...), and a count on each network header. A hint, never a detection: no confidence, no beep, no pin.
+- Bench (XIAO ESP32-C5): a 40 min filter on/off/on soak held 60 pushes a minute with internal heap flat and BLE counts unchanged; locking channel 6 found 28 clients against 12 while sweeping.
+
+### Changed -- A Wi-Fi hunt gets the whole radio
+
+The C5 has one radio, time-sliced between the Bluetooth scan and Wi-Fi listening, and the Bluetooth scan took about half of it. A Wi-Fi hunt now pauses the Bluetooth scan until the hunt ends. Field verdict: client hunting went from frustrating to "working wonderfully".
+
+- **Hunts park on the target's real channel.** The hunt channel came from the channel the radio happened to be tuned to, and 2.4 GHz leakage made that 5 or 7 for a device on 6: the hunt heard the target only up close, then went silent for good. It now uses the access point's own channel, for the AP and for its clients.
+- **Bench, share of seconds the hunted device was heard**: a Kali test client sending one frame a second, 50% to 98% (99% with the phone connected over Bluetooth, and the link held); a real smart light 29% to 49%; two Ubiquiti clients 66/81% to 90/94%. On the S3, 72% to 96%.
+- **A Bluetooth hunt keeps Wi-Fi on.** Pausing Wi-Fi bought nothing there, because the Bluetooth scan window is fixed.
+- **The phone's Bluetooth link is not the scan and stays up.** The hunt panel says Bluetooth scanning is paused, so new Bluetooth devices not appearing reads as expected rather than broken.
+- The pause never resumes a scan the operator switched off (a ring no longer did either), and resuming skips a scan that is already running: starting the scan clears its results, which is only safe while idle.
+- A hunt whose target has been unheard for 8 s shows a dim amber "searching" sweep instead of the idle heartbeat, which read as "the hunt stopped".
+
+### Changed -- Pins only for what the board beeps at
+
+A filter-off drive with auto-pin on saved 4,635 pins in about 40 minutes: Lite-On laptops and a Molekule air purifier as "ALPRs", strangers' phones and trackers. Only matches at 70 or above (what the buzzer sounds for) can now prompt for or auto-pin. A typed row under the list threshold (the shared-module Flock OUIs at 30) is now a weak hint, never a camera. The phone never claims more than the buzzer.
+
+### Changed -- Recording follows the link
+
+- **A dropped link ends the recording.** After a disconnect the app used to show REC for over an hour. Now any disconnect, or a relaunch with no link, ends the session and parks its bookmark; the next connect to the same board reads the log back and saves it as Stop would, so the outing's alerts are not lost.
+- **A blip keeps the recording.** A reconnect within 60 s resumes the parked session instead of ending it.
+- **USB reopens after a one-off transfer error.** Some phones occasionally fail one USB status read (kernel EPROTO, -71) with the board still plugged in, which the plugin reports as a disconnect. The app now reopens the port once if the board is still listed. Proven in the field on 2026-12-02: glitch at 13:23:35, data flowing again 6 s later.
+- **Every disconnect records its cause** (last 40, times and reasons only, on the phone) so a field drop can be diagnosed instead of guessed at.
+
+### Changed -- Steadier list, and small things
+
+- Rows no longer sink when they fade; they dim in place. The ranking moves only on an 8 dB change, so a client heard a quarter of the time stops flipping position. Network headers sort by name.
+- Long-press a row to copy one line about it (name, MAC, maker, rule, signal, channel). Buyer request.
+- Settings shows the app version; builds that are not from a release tag read "alpha".
+
 ### Changed -- Credits wording
 
 - Updated how the credits, the README and the flasher page describe Colonel
