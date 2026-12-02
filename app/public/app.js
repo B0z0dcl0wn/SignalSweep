@@ -1171,6 +1171,9 @@
             // Same rule as the row buttons: only a target the firmware heard
             // advertising Immediate Alert / Link Loss. An AirTag never rings.
             if (ringEl) ringEl.hidden = !(m && m.ring);
+            // Same test the firmware uses to pause its BLE scan for the hunt.
+            const noteEl = document.getElementById('fox-note');
+            if (noteEl) noteEl.hidden = !(m && m.protocol === 'WiFi');
 
             if (!m) {
                 if (nameEl)  nameEl.textContent = 'Lost signal';

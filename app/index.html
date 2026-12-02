@@ -864,6 +864,7 @@
         .fox-unit { font-family:var(--mono); font-size:0.9rem; color:var(--ss-dim); }
         .fox-trend { margin-left:auto; font-size:0.85rem; font-weight:700; }
         .fox-trace { width:100%; height:56px; display:block; margin:0.5rem 0 0.7rem; }
+        .fox-note { font-size:0.78rem; color:var(--ss-dim); margin:-0.3rem 0 0.7rem; line-height:1.35; }
         .fox-actions { display:flex; gap:8px; }
         .fox-actions .scope-act { flex:1; text-align:center; padding:0.55rem; }
 
@@ -1069,6 +1070,8 @@
                 <span class="fox-trend" id="fox-trend"></span>
             </div>
             <canvas class="fox-trace" id="fox-trace"></canvas>
+            <!-- The board pauses its BLE scan for a Wi-Fi hunt (firmware 1 Hz task). -->
+            <div class="fox-note" id="fox-note" hidden>Bluetooth scanning is paused while you hunt a Wi-Fi device, so new Bluetooth devices won't show up until you stop. Your phone's connection isn't affected.</div>
             <div class="fox-actions">
                 <button class="scope-act" id="fox-ring" hidden onclick="ringTarget(currentHuntMac())">Make it ring</button>
                 <button class="scope-act hunting" onclick="stopHunt()">Stop hunting</button>
