@@ -2974,6 +2974,7 @@
         // connect (CMD:CFG) rather than have the firmware push it every second;
         // identity is static config and the 1 Hz payload is the tight budget.
         function applyConfigToSettings(cfg) {
+            if (typeof cfg.uptime === 'number') setTimeout(function () { readPendingLog(cfg.ble_name); }, 1500);
             const nameEl = document.getElementById('cfg-name');
             const rndEl  = document.getElementById('cfg-randmac');
             if (nameEl && typeof cfg.ble_name === 'string') nameEl.value = cfg.ble_name;
@@ -3296,15 +3297,6 @@
                     : 'Connect the board to record an outing.';
                 return;
             }
-            // A session survives a disconnect (the board keeps logging and
-            // the bookmark stays good), but the bar must not claim it is
-            // recording live: no pins, no readback until the link is back.
-            bar.classList.toggle('paused', !connectionType);
-            if (!connectionType) {
-                b.textContent = '❚❚ REC';
-                read.textContent = 'Board not connected. It keeps logging; reconnect to pin, or to stop and read back.';
-                return;
-            }
             // m:ss, not fmtUptime's "4m": a recording that reads "0m" for its
             // first whole minute looks like it did not start.
             const secs = Math.max(0, Math.floor((Date.now() - logSession.at) / 1000));
@@ -3355,7 +3347,7 @@
             const secsNow = bootAt === null ? logSecsNow
                 : Math.max(logSecsNow, Math.floor((Date.now() - bootAt) / 1000));
             logSession = {
-                boot: logBootNow, secs: secsNow, at: Date.now(),
+                boot: logBootNow, secs: secsNow, at: Date.now(), dev: devName || '',
                 alerts0: (alertCount === null ? 0 : alertCount),
                 pins0: pinsCache.length,
                 // Remember whether the pin prompt was already armed, so Stop
@@ -3371,6 +3363,30 @@
             // Auto-pin writes without a prompt, so the store must already be
             // open. Ask now, while parked; skip it and this drive just asks.
             if (pinAuto.size && !pinKey) openPinGate(pinStoreExists() ? 'unlock' : 'create');
+        }
+
+        // A recording ends when the link does (field, 2026-12-01: a dropped
+        // link left REC running for an hour). The board kept logging, so the
+        // bookmark is parked and read back on the next connect to that board.
+        const LOG_PENDING_KEY = 'logPendingRead';
+        function endLogSessionOnDrop() {
+            if (!logSession) return;
+            const sess = logSession;
+            logSession = null;
+            try { localStorage.removeItem(LOG_SESSION_KEY); localStorage.setItem(LOG_PENDING_KEY, JSON.stringify(sess)); } catch (e) {}
+            recordEnabled = !!sess.wasRecording;
+            try { localStorage.setItem(RECORD_PREF_KEY, recordEnabled ? '1' : '0'); } catch (e) {}
+            paintRecord();
+            paintLogSession();
+            showToast('Recording stopped: board disconnected. Reconnect and it saves the log.', '○');
+        }
+        function readPendingLog(cfgName) {
+            let sess = null;
+            try { sess = JSON.parse(localStorage.getItem(LOG_PENDING_KEY) || 'null'); localStorage.removeItem(LOG_PENDING_KEY); } catch (e) {}
+            if (!sess) return;
+            // Another board's boot numbers mean nothing here.
+            if (sess.dev && cfgName && sess.dev !== cfgName) { showToast('Recording was on ' + sess.dev + ', not read back', '○'); return; }
+            saveAlertLog(false, sess);
         }
 
         function stopLogSession() {
@@ -5117,6 +5133,7 @@
         }
         function onDeviceDisconnected(why) {
             noteDisconnect(why);
+            endLogSessionOnDrop();
             bleDevice = null; gattServer = null; rxCharacteristic = null; txCharacteristic = null;
             serialPort = null; serialReader = null; serialWriter = null;
             // Fire and forget: the cable may already be gone, in which case
@@ -5220,6 +5237,9 @@
                 const raw = localStorage.getItem(LOG_SESSION_KEY);
                 if (raw) logSession = JSON.parse(raw);
             } catch (e) { logSession = null; }
+            // Relaunched without a link (Android killed the app, or an update):
+            // same as a drop -- end it, read back on the next connect.
+            endLogSessionOnDrop();
             paintLogSession();
 
             checkApiSupport();
@@ -5856,15 +5876,16 @@
                     pinKey = k; getFix = realFix; sightFix = null; pinAuto = new Set();
                     recordEnabled = false; consentQueue = []; handledMacs.clear();
                 }
-                // A recording with no link says so instead of pulsing REC.
+                // A dropped link ends the recording and parks it for readback.
                 {
-                    const ls = logSession, ct = connectionType;
-                    logSession = { boot: 1, secs: 0, at: Date.now(), alerts0: 0, pins0: 0 }; connectionType = null;
-                    paintLogSession();
-                    const bar = document.getElementById('rec-bar'), rd = document.getElementById('rec-read');
-                    // No DOM under node (selftest.js checks the source there); real on the phone.
-                    results.recPausedPaint = !bar || bar.classList.contains('paused') && /not connected/.test(rd.textContent);
-                    logSession = ls; connectionType = ct; paintLogSession();
+                    const ls = logSession, re = recordEnabled;
+                    logSession = { boot: 3, secs: 9, at: Date.now(), alerts0: 0, pins0: 0, wasRecording: false };
+                    recordEnabled = true;
+                    endLogSessionOnDrop();
+                    const parked = JSON.parse(localStorage.getItem(LOG_PENDING_KEY) || 'null');
+                    results.recEndsOnDrop = logSession === null && !recordEnabled && !!parked && parked.boot === 3 && parked.secs === 9;
+                    localStorage.removeItem(LOG_PENDING_KEY);
+                    logSession = ls; recordEnabled = re;
                 }
                 // Long-press copy: one line, no repeated words, no empty fields.
                 results.rowCopy = rowCopyText({ mac: '02:00:00:00:00:01', name: 'Cam', rule: 'Cam', rssi: -60, ch: 6 })

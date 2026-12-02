@@ -634,7 +634,7 @@ if (!/id == 3 && elen == 1[\s\S]{0,80}dsCh\s*=/.test(fw)) { console.log('FAIL: f
 const usbFail = [];
 if (/const \{ granted \} = await window\.UsbSerial\.requestPermission/.test(appSrc)) usbFail.push("trusts requestPermission's granted flag again");
 if (!/UsbSerial\.hasPermission\(/.test(appSrc)) usbFail.push('connect no longer re-checks hasPermission');
-if (!/function paintLogSession\(\)[\s\S]{0,2000}?if \(!connectionType\) \{[\s\S]{0,200}?not connected/.test(appSrc)) usbFail.push('Record bar claims REC with no link');
+if (!/function onDeviceDisconnected\(why\) \{\s*noteDisconnect\(why\);\s*endLogSessionOnDrop\(\);/.test(appSrc)) usbFail.push('a dropped link no longer ends the recording');
 if (!/addListener\('error'[\s\S]{0,400}?onDeviceDisconnected\(/.test(appSrc)) usbFail.push('USB stream error no longer disconnects');
 if (!/sendCommand\(\{ raw: 'CMD:CAP:START:' \+ capReqSecs \+ \(capToSd \? ':SD' : ''\) \}\);\s*capArmAck\(false\)/.test(appSrc)) usbFail.push('capture start watchdog not armed');
 if (!/function handleCapStat\(cap\) \{\s*(\/\/[^\n]*\n\s*)*if \(!capturing\) return;\s*clearTimeout\(capAckTimer\)/.test(appSrc)) usbFail.push('cap frames no longer disarm the watchdog');
