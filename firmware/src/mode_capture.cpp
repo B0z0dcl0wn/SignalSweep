@@ -50,6 +50,7 @@
 #include "sd_store.h"
 #include "host_time.h"
 #include "ble_serial.h"
+#include "capture_summary.h"
 
 static const char* TAG = "Capture";
 
@@ -99,6 +100,30 @@ static const char* capSdError = NULL;   // set when the card fails mid-capture
 static uint8_t sdBuf[4096];             // batch lines into card-sized writes
 static size_t  sdBufLen = 0;
 
+// ---- Live screen (Site Survey) ----
+// Channel lock: 0 = hop. Set by captureSetLock() (router, host task), read by
+// the hop task. Transient by design: it ends with the capture, never persisted.
+static volatile uint8_t capLockCh = 0;
+static uint8_t capHopList[24];          // this capture's legal channels (lock validates against it)
+static volatile uint8_t capHopN = 0;
+// Focus: steers the card frame's sample to one MAC/BSSID. Written on the host
+// task, copied by the drain task, both under focusMux (a torn 6-byte read would
+// match the wrong device).
+static uint8_t capFocus[6];
+static bool    capFocusSet = false;
+static portMUX_TYPE focusMux = portMUX_INITIALIZER_UNLOCKED;
+// Card captures only (the phone never sees those records raw): per-type counts,
+// bytes written, and up to CAP_SAMPLES newest summaries since the last frame.
+// All drain-task-only, so no lock.
+#define CAP_SAMPLES 5
+#define CAP_SAMPLE_PER_SEC 20   // full summaries per second: the drain task's cost guard
+static char       capSdName[13] = "";
+static uint32_t   capSdBytes = 0;
+static uint32_t   capMix[5];
+static CapSummary capSamp[CAP_SAMPLES];
+static uint8_t    capSampN = 0, capSampHead = 0;
+static uint16_t   capSampThisSec = 0;
+
 // Status/ack frames: USB as always, and BLE too (small, 1 Hz), so a capture
 // started from the phone over Bluetooth can show progress.
 static void capReply(const char* s) {
@@ -118,6 +143,7 @@ static void sdLine(const uint8_t* b64, size_t olen) {
     memcpy(sdBuf + sdBufLen, b64, olen);
     sdBufLen += olen;
     sdBuf[sdBufLen++] = '\n';
+    capSdBytes += olen + 1;
 }
 
 void requestCapture(uint32_t durationSecs, bool toSd) {
@@ -222,6 +248,27 @@ class CaptureScanCallbacks : public NimBLEAdvertisedDeviceCallbacks {
 #endif
 static CaptureScanCallbacks captureScanCallbacks;
 
+// Card capture: count every record by type (one frame-control read), and keep a
+// summary of at most CAP_SAMPLE_PER_SEC of them -- only focused ones when a
+// focus is set -- so the drain task's load barely moves (no extra drops).
+static void capNoteForLive(const uint8_t* rec, int reclen) {
+    int k = capKind(rec, (size_t)reclen);
+    if (k < 0) return;
+    capMix[capMixBucket((uint8_t)k)]++;
+    if (capSampThisSec >= CAP_SAMPLE_PER_SEC) return;
+    CapSummary sum;
+    if (!capSummarize(rec, (size_t)reclen, &sum)) return;
+    uint8_t f[6]; bool fs;
+    portENTER_CRITICAL(&focusMux);
+    fs = capFocusSet; memcpy(f, capFocus, 6);
+    portEXIT_CRITICAL(&focusMux);
+    if (fs && memcmp(sum.mac, f, 6) != 0 && memcmp(sum.bssid, f, 6) != 0) return;
+    capSampThisSec++;
+    capSamp[capSampHead] = sum;
+    capSampHead = (capSampHead + 1) % CAP_SAMPLES;
+    if (capSampN < CAP_SAMPLES) capSampN++;
+}
+
 static void emitSlot(const CapSlot* s) {
     uint8_t rec[CAP_HDR_BYTES + CAP_MAX_BYTES];
     rec[0] = s->radio;
@@ -237,7 +284,7 @@ static void emitSlot(const CapSlot* s) {
     uint8_t b64[((CAP_HDR_BYTES + CAP_MAX_BYTES) * 4) / 3 + 8];
     size_t olen = 0;
     if (mbedtls_base64_encode(b64, sizeof(b64), &olen, rec, reclen) != 0) return;
-    if (capToSd) { sdLine(b64, olen); return; }
+    if (capToSd) { capNoteForLive(rec, reclen); sdLine(b64, olen); return; }
     sendUsbLine("CAP:", b64, olen);   // one locked line: a status frame can't land inside it
 }
 
@@ -251,47 +298,77 @@ static uint32_t drainRing(CapRing* r, uint32_t budget) {
     return n;
 }
 
+static void capMacStr(const uint8_t* m, char* out) {   // "" when all zero
+    bool z = true;
+    for (int i = 0; i < 6; i++) if (m[i]) z = false;
+    if (z) { out[0] = 0; return; }
+    snprintf(out, 18, "%02x:%02x:%02x:%02x:%02x:%02x", m[0], m[1], m[2], m[3], m[4], m[5]);
+}
+
 static void emitStat(bool done) {
     uint32_t now = millis();
     uint32_t remain = (capEndMs > now) ? (capEndMs - now) / 1000 : 0;
-    char buf[160];
+    // Drain task only. Worst case: 5 rows x (2 macs + 64-char escaped SSID +
+    // numbers) ~ 600 B on top of ~250 B of fields, so 1024 always fits.
+    static char buf[1024];
+    size_t o = 0;
+#define CAP_PUT(...) do { int w_ = snprintf(buf + o, sizeof(buf) - o, __VA_ARGS__); \
+                          if (w_ > 0) o += ((size_t)w_ < sizeof(buf) - o) ? (size_t)w_ : sizeof(buf) - o - 1; } while (0)
+    CAP_PUT("{\"cap\":{\"wifi\":%u,\"ble\":%u,\"drops\":%u,",
+            (unsigned)wifiRing.seq, (unsigned)bleRing.seq, (unsigned)(wifiRing.drops + bleRing.drops));
 #if CONFIG_IDF_TARGET_ESP32C5
-    snprintf(buf, sizeof(buf),
-             "{\"cap\":{\"wifi\":%u,\"ble\":%u,\"drops\":%u,\"bad\":%u,\"remain\":%u,\"done\":%s}}",
-             (unsigned)wifiRing.seq, (unsigned)bleRing.seq,
-             (unsigned)(wifiRing.drops + bleRing.drops), (unsigned)wifiBad,
-             (unsigned)remain, done ? "true" : "false");
-#else
-    snprintf(buf, sizeof(buf),
-             "{\"cap\":{\"wifi\":%u,\"ble\":%u,\"drops\":%u,\"remain\":%u,\"done\":%s}}",
-             (unsigned)wifiRing.seq, (unsigned)bleRing.seq,
-             (unsigned)(wifiRing.drops + bleRing.drops),
-             (unsigned)remain, done ? "true" : "false");
+    CAP_PUT("\"bad\":%u,", (unsigned)wifiBad);
 #endif
+    CAP_PUT("\"remain\":%u,\"lock\":%u,", (unsigned)remain, (unsigned)capLockCh);
+    if (capToSd) {
+        uint8_t f[6]; bool fs;
+        portENTER_CRITICAL(&focusMux);
+        fs = capFocusSet; memcpy(f, capFocus, 6);
+        portEXIT_CRITICAL(&focusMux);
+        char fm[18] = "";
+        if (fs) capMacStr(f, fm);
+        CAP_PUT("\"file\":\"%s\",\"bytes\":%u,\"focus\":\"%s\",\"k\":[%u,%u,%u,%u,%u],\"s\":[",
+                capSdName, (unsigned)capSdBytes, fm,
+                (unsigned)capMix[0], (unsigned)capMix[1], (unsigned)capMix[2], (unsigned)capMix[3], (unsigned)capMix[4]);
+        // Oldest first, so the app appends them in arrival order.
+        for (uint8_t i = 0; i < capSampN; i++) {
+            const CapSummary& c = capSamp[(capSampHead + CAP_SAMPLES - capSampN + i) % CAP_SAMPLES];
+            char m[18], bs[18], ss[72];
+            capMacStr(c.mac, m); capMacStr(c.bssid, bs);
+            capJsonStr(c.ssid, ss, sizeof(ss));
+            CAP_PUT("%s[%u,\"%s\",\"%s\",%u,%d,\"%s\"]", i ? "," : "", (unsigned)c.kind, m, bs, (unsigned)c.ch, (int)c.rssi, ss);
+        }
+        CAP_PUT("],");
+        capSampN = 0;
+        capSampThisSec = 0;
+    }
+    CAP_PUT("\"done\":%s}}", done ? "true" : "false");
+#undef CAP_PUT
     capReply(buf);
 }
 
 static void captureHopTask(void*) {
-#if CONFIG_IDF_TARGET_ESP32C5
-    // Same schedule as the detector (c5_radio.h) for the band it is set to, so a
-    // Site Survey capture hears what the detector hears.
-    uint8_t ch[20];
-    size_t n = c5BuildHop(getBand(), ch, sizeof(ch));
+    // The list was built by startCapture() (the C5: same schedule as the
+    // detector for its band, so a capture hears what the detector hears).
+    // A lock parks on one channel until cleared.
     size_t i = 0;
+    uint8_t parked = 0;
     while (capturing) {
-        esp_wifi_set_channel(ch[i], WIFI_SECOND_CHAN_NONE);
-        i = (i + 1) % n;
+        uint8_t lock = capLockCh;
+        if (lock) {
+            if (lock != parked) { esp_wifi_set_channel(lock, WIFI_SECOND_CHAN_NONE); parked = lock; }
+            vTaskDelay(pdMS_TO_TICKS(100));
+            continue;
+        }
+        parked = 0;
+        esp_wifi_set_channel(capHopList[i], WIFI_SECOND_CHAN_NONE);
+        i = (i + 1) % capHopN;
+#if CONFIG_IDF_TARGET_ESP32C5
         vTaskDelay(pdMS_TO_TICKS(C5_HOP_DWELL_MS));
-    }
 #else
-    static const uint8_t ch[] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11};
-    int i = 0;
-    while (capturing) {
-        esp_wifi_set_channel(ch[i], WIFI_SECOND_CHAN_NONE);
-        i = (i + 1) % (int)(sizeof(ch) / sizeof(ch[0]));
         vTaskDelay(pdMS_TO_TICKS(250));   // 250 ms x 11 = ~2.75 s per full sweep
-    }
 #endif
+    }
     hopTaskHandle = NULL;
     vTaskDelete(NULL);
 }
@@ -337,6 +414,7 @@ static void captureDrainTask(void*) {
             // a trailing done:true with fresh counters reads as "it finished
             // fine" right under the error that says it didn't (I2).
             if (!capSdError) emitStat(true);
+            capLockCh = 0;
             ringFree(&wifiRing);
             ringFree(&bleRing);
             needDetectorRestart = true;              // loop() resumes the detector
@@ -355,6 +433,7 @@ static void startCapture(uint32_t durationSecs, bool toSd) {
 
     capToSd = toSd;
     capSdError = NULL;
+    capSdBytes = 0;
     sdBufLen = 0;
     char sdName[13] = "";
     if (toSd) {
@@ -374,6 +453,7 @@ static void startCapture(uint32_t durationSecs, bool toSd) {
         if (now) { time_t tt = now; struct tm tmv; gmtime_r(&tt, &tmv); strftime(t, sizeof(t), "%Y-%m-%dT%H:%M:%SZ", &tmv); }
         int n = snprintf(hdr, sizeof(hdr), "#SSCAP v1 secs=%u src=sd t=%s\n", (unsigned)durationSecs, t);
         if (!sdStreamWrite((const uint8_t*)hdr, n)) { sdStreamClose(); capReply("{\"cap\":{\"error\":\"card lost\"}}"); return; }
+        capSdBytes = (uint32_t)n;
     }
 
     stopWatchersWatch();   // capture owns the single promiscuous callback
@@ -392,6 +472,20 @@ static void startCapture(uint32_t durationSecs, bool toSd) {
     wifiBad = 0;
 #endif
     capEndMs = (durationSecs > 0) ? millis() + durationSecs * 1000UL : 0;
+    strncpy(capSdName, sdName, sizeof(capSdName));
+    memset(capMix, 0, sizeof(capMix));
+    capSampN = capSampHead = 0;
+    capSampThisSec = 0;
+    capLockCh = 0;
+    portENTER_CRITICAL(&focusMux);
+    capFocusSet = false;
+    portEXIT_CRITICAL(&focusMux);
+#if CONFIG_IDF_TARGET_ESP32C5
+    capHopN = (uint8_t)c5BuildHop(getBand(), capHopList, sizeof(capHopList));
+#else
+    for (uint8_t c = 1; c <= 11; c++) capHopList[c - 1] = c;
+    capHopN = 11;
+#endif
     capturing = true;
 
     WiFi.mode(WIFI_STA);
@@ -464,6 +558,31 @@ void stopCapture() {
     portENTER_CRITICAL(&capStartMux);
     capStartPending = false;
     portEXIT_CRITICAL(&capStartMux);
+}
+
+void captureSetLock(uint8_t ch) {
+    // Router (NimBLE host task): validate, store, one small reply. Never an
+    // "error" key -- the app reads cap.error as a dead capture.
+    if (!capturing) { capReply("{\"cap\":{\"lockerr\":\"not capturing\"}}"); return; }
+    if (ch) {
+        bool ok = false;
+        for (uint8_t i = 0; i < capHopN; i++) if (capHopList[i] == ch) ok = true;
+        if (!ok) { capReply("{\"cap\":{\"lockerr\":\"bad channel\"}}"); return; }
+    }
+    capLockCh = ch;
+    char r[32];
+    snprintf(r, sizeof(r), "{\"cap\":{\"lock\":%u}}", (unsigned)ch);
+    capReply(r);
+}
+
+void captureSetFocus(const char* mac) {
+    unsigned v[6];
+    bool ok = mac && strlen(mac) == 17 &&
+              sscanf(mac, "%2x:%2x:%2x:%2x:%2x:%2x", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5]) == 6;
+    portENTER_CRITICAL(&focusMux);
+    capFocusSet = ok;
+    if (ok) for (int i = 0; i < 6; i++) capFocus[i] = (uint8_t)v[i];
+    portEXIT_CRITICAL(&focusMux);
 }
 
 bool isCapturing() {

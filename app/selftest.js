@@ -1315,6 +1315,19 @@ else {
     // capTagsOurs: our own tag words, never the "MGMT/BEACON" style.
     if (CAP_KINDS.some(k => k.indexOf('/') >= 0)) capFail.push('capTagsOurs: a tag contains "/"');
 }
+// capLockWire: lock/focus commands exist, lock problems never use `error`
+// (handleCapStat treats cap.error as a dead capture), the lock is never
+// persisted, and card frames carry what the live screen reads.
+{
+    const capSrc = readFileSync(new URL('../firmware/src/mode_capture.cpp', import.meta.url), 'utf8');
+    const bsSrc2 = readFileSync(new URL('../firmware/src/ble_serial.cpp', import.meta.url), 'utf8');
+    if (!/CMD:CAP:CH:/.test(bsSrc2) || !/CMD:CAP:FOCUS:/.test(bsSrc2)) capFail.push('capLockWire: router lacks CMD:CAP:CH / CMD:CAP:FOCUS');
+    if (!/\\"lockerr\\"/.test(capSrc)) capFail.push('capLockWire: no "lockerr" reply');
+    if (/lock[^\n]*\\"error\\"/.test(capSrc)) capFail.push('capLockWire: a lock reply uses "error"');
+    if (/Preferences|putUChar|nvs_set/.test(capSrc)) capFail.push('capLockWire: capture state persisted');
+    for (const f of ['\\"k\\":[', '\\"s\\":[', '\\"bytes\\":', '\\"file\\":', '\\"focus\\":', '\\"lock\\":'])
+        if (capSrc.indexOf(f) < 0) capFail.push('capLockWire: card frame lacks ' + f);
+}
 if (capFail.length) { console.log('FAIL: capture:', capFail); process.exit(1); }
 console.log('[signalsweep self-test] site survey live capture: ok');
 
