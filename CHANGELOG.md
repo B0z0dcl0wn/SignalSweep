@@ -6,7 +6,7 @@ All notable changes to SignalSweep are recorded here.
 
 ### Added -- Label the devices you found
 
-Hunt a device down, then tap **Label** on the hunt panel: give it a name and one of twelve icons (light, camera, plug, speaker, TV, thermostat, doorbell, lock, router, printer, phone, other). The name becomes the row's title, in the network view and on the hunt panel. A label is a name, never a match: it changes no category, beep or pin.
+Hunt a device down, then tap **Label** on the hunt panel: give it a name and one of twelve icons (light, camera, plug, speaker, TV, thermostat, doorbell, lock, router, printer, phone, other). It shows as a cyan chip beside the device's own title, in the network view and on the hunt panel. It never replaces a name, network or rule the device broadcasts about itself: that is evidence, your label is not. A label is a name, never a match: it changes no category, beep or pin.
 
 - **Stable addresses only.** A label follows one MAC, so it is offered only on a public address or a BLE random static one. A device that rotates its address would lose the label, or worse, hand it to a stranger's device.
 - Saved on this phone only, beside your pins.

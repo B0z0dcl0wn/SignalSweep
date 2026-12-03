@@ -249,12 +249,16 @@
             if (!m || !stableMac(m)) return null;
             return labelsCache[String(m.mac).toUpperCase()] || null;
         }
-        // Name it by whatever a person would recognise: your label, its own
-        // name, then the network it is announcing, then the rule it tripped,
-        // then its address. Never invent a word for it.
-        function rowTitle(m) {
+        // Your label, as a cyan chip beside the title. Never the title itself:
+        // what a device broadcasts about itself is evidence, your name is not.
+        function labelChip(m) {
             const lab = labelOf(m);
-            if (lab) return lab.name;
+            return lab ? '<span class="label-tag">' + ico(labelIcon(lab.icon)) + ' ' + esc(lab.name) + '</span> ' : '';
+        }
+        // Name it by whatever a person would recognise: its own name, then the
+        // network it is announcing, then the rule it tripped, then its
+        // address. Never invent a word for it.
+        function rowTitle(m) {
             const maker = catOf(m).key === 'drone' ? droneMaker(m) : '';
             return (maker && maker + ' drone') || m.name || m.ssid || m.rule || guessTitle(brandOf(m)) || catOf(m).label || m.mac;
         }
@@ -387,8 +391,8 @@
         // Long-press a row: copy one line about it (buyer request). Android
         // fires contextmenu on a long-press; nothing else here uses it.
         function rowCopyText(m) {
-            const lab = labelOf(m);
-            return [(lab && lab.name) || m.name || m.ssid || m.rule || '', m.mac, vendorOf(m), m.rule || '',
+            const lab = labelOf(m), own = m.name || m.ssid || m.rule || '';
+            return [lab ? lab.name + (own ? ' · ' + own : '') : own, m.mac, vendorOf(m), m.rule || '',
                     m.rssi != null ? m.rssi + ' dBm' : '', m.ch ? 'ch ' + m.ch : '']
                 .filter(Boolean).filter(function (v, i, a) { return a.indexOf(v) === i; }).join(' · ');
         }
@@ -893,7 +897,6 @@
                 const g = brandOf(m);
                 const guess = guessTitle(g);
                 const title = rowTitle(m);
-                const lab = labelOf(m);
                 // With the filter off the list contains devices that matched
                 // nothing. Saying so is the difference between a tool and a
                 // scaremonger: a listed device is not a detection.
@@ -923,8 +926,7 @@
                         ' style="border-left:4px solid ' + cat.color + '">' +
                     '<div class="scope-main">' +
                         '<div class="scope-title">' + radioBadges(m.protocol, m.ap, m.ch) + (extraBadges || '') +
-                            (lab && (unmatched || weak) ? ico(labelIcon(lab.icon), cat.color) + ' ' :
-                             cat.icon ? ico(cat.icon, cat.color) + ' ' : '') + '<span class="scope-name">' + esc(title) + '</span>' +
+                            (cat.icon ? ico(cat.icon, cat.color) + ' ' : '') + labelChip(m) + '<span class="scope-name">' + esc(title) + '</span>' +
                             // A weak hint has no vendor to name -- cat.label is
                             // just the rule text, which already appears below.
                             (unmatched || weak ? '' :
@@ -1257,7 +1259,8 @@
 
             const cat = catOf(m);
             const lab = labelOf(m);
-            if (nameEl) nameEl.textContent = (lab && lab.name) || m.name || m.rule || guessTitle(brandOf(m)) || cat.label;
+            const own = m.name || m.rule || guessTitle(brandOf(m)) || cat.label;
+            if (nameEl) nameEl.textContent = lab ? lab.name + (own ? ' · ' + own : '') : own;
             if (rssiEl) rssiEl.textContent = m.rssi;
 
             pushHuntSample(m.rssi, m.ts);
@@ -5911,9 +5914,12 @@
                     const pub = { mac: '00:11:22:33:44:55', protocol: 'WiFi', rssi: -50, name: 'esp32' };
                     const rnd = { mac: '02:11:22:33:44:55', protocol: 'WiFi', rssi: -50 };
                     results.labelStableOnly = !!labelOf(pub) && labelOf(rnd) === null && rowTitle(rnd) !== 'Rotating';
-                    results.labelTitle = rowTitle(pub) === 'Kitchen <b>plug</b>' &&
-                        rowCopyText(pub).indexOf('Kitchen <b>plug</b>') === 0;
-                    results.labelEscaped = esc(rowTitle(pub)) === 'Kitchen &lt;b&gt;plug&lt;/b&gt;';
+                    // A label sits beside the device's own name, never over it.
+                    results.labelTitle = rowTitle(pub) === 'esp32' &&
+                        rowCopyText(pub).indexOf('Kitchen <b>plug</b> · esp32') === 0 &&
+                        labelChip(rnd) === '';
+                    results.labelEscaped = labelChip(pub).indexOf('Kitchen &lt;b&gt;plug&lt;/b&gt;') > 0 &&
+                        labelChip(pub).indexOf('<b>') < 0;
                     results.labelNoCategoryChange = catOf(pub).key === 'none';
                     results.labelIcons = LABEL_ICONS.length === 12 && labelIcon('router') === 'antenna' &&
                         labelIcon('other') === 'tag' && labelIcon('plug') === 'plug';

@@ -936,6 +936,9 @@
         .scope-row.hunted { outline:1px solid var(--ss-cat-tracker);
             background:rgba(255,58,200,0.07); opacity:1; }
         .scope-row.ignored:not(.hunted) { opacity:.55; }
+        /* Your device label: filled cyan so it reads at a glance in a long list. */
+        .label-tag { white-space:nowrap; font-family:inherit; font-size:0.8rem; font-weight:700;
+            color:var(--ss-bg); background:var(--accent-cyan); border-radius:4px; padding:1px 6px; margin-right:4px; }
         .unmatched-tag { white-space:nowrap; font-size:0.65rem; font-weight:600; color:var(--ss-dim);
             border:1px dashed var(--ss-line); border-radius:4px; padding:1px 5px; margin-left:6px; }
 
