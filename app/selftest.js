@@ -1440,6 +1440,49 @@ if (typeof global.__capT === 'function' && typeof capT().liveCapReset === 'funct
     if (!/showTab\('survey'\)/.test(appSrc.slice(appSrc.indexOf('function openPins'), appSrc.indexOf('function openPins') + 60))) capFail.push('capTab: pins left Survey');
     if (!/caps-list/.test(fn('renderFinds'))) capFail.push('capTab: renderFinds does not fill the Capture list');
 }
+// capPicker (user, 2026-12-02): what to capture is picked, not typed.
+// Long-press a Sweep row -> a sheet with Copy and Capture; Capture carries the
+// device (and a Wi-Fi channel) to the Capture tab. The Capture tab has no
+// duration presets (Stop ends it, an hour bounds a forgotten one) and a
+// Lock channel sheet. Everything else is "record everything".
+{
+    const fn = name => { const m = appSrc.indexOf('function ' + name + '('); return m < 0 ? '' : appSrc.slice(m, appSrc.indexOf('\n        }', m)); };
+    const T = capT();
+    // capRowSheet: the long-press opens the sheet; copying is one of its buttons.
+    const cm = appSrc.slice(appSrc.indexOf("document.addEventListener('contextmenu', (e) => {"), appSrc.indexOf('function rowAct('));
+    if (!/row-act-modal/.test(cm) || /clipboard/.test(cm)) capFail.push('capRowSheet: long-press still copies directly');
+    if (!/id="row-act-modal"/.test(htmlSrc) || !/rowAct\('copy'\)/.test(htmlSrc) || !/rowAct\('capture'\)/.test(htmlSrc)) capFail.push('capRowSheet: no Copy/Capture sheet');
+    // capNoPresets: no duration buttons; the request is the one-hour bound.
+    if (/cap-dur|pickCapDuration/.test(htmlSrc + appSrc)) capFail.push('capNoPresets: duration presets still present');
+    if (!/let capReqSecs = 3600;/.test(appSrc)) capFail.push('capNoPresets: capture is not bounded at an hour');
+    // capLockChannels: the sheet offers only what the board hops.
+    if (typeof T.capLockChannels !== 'function') capFail.push('capLockChannels: not exposed');
+    else {
+        const j = a => a.join(',');
+        if (j(T.capLockChannels(null)) !== '1,2,3,4,5,6,7,8,9,10,11') capFail.push('capLockChannels: S3 ' + j(T.capLockChannels(null)));
+        if (j(T.capLockChannels(0)) !== '1,2,3,4,5,6,7,8,9,10,11,36,40,44,48,149,153,157,161,165') capFail.push('capLockChannels: C5 both');
+        if (j(T.capLockChannels(1)) !== '1,2,3,4,5,6,7,8,9,10,11') capFail.push('capLockChannels: C5 2.4');
+        if (j(T.capLockChannels(2)) !== '36,40,44,48,149,153,157,161,165') capFail.push('capLockChannels: C5 5');
+    }
+    // capTargetApplied: a picked target becomes the focus (and the lock) once
+    // the board says the capture started; never before (a lock needs a capture).
+    if (typeof T.capSetTarget !== 'function') capFail.push('capTargetApplied: capSetTarget not exposed');
+    else {
+        const sent = [];
+        const realSend = T.setSend(c => sent.push(c.raw || JSON.stringify(c)));
+        T.setCap(false, false);
+        T.capSetTarget({ mac: 'a4:2b:b0:11:9c:01', ch: 6, label: 'HomeNet' });
+        if (sent.length) capFail.push('capTargetApplied: sent before the capture started: ' + sent);
+        T.liveCapReset(null, true);
+        T.setCap(true, true);
+        T.capOnFrame({ started: true, secs: 3600, file: 'CAP00001.SSC' });
+        if (!T.liveCap() || T.liveCap().focus !== 'a4:2b:b0:11:9c:01') capFail.push('capTargetApplied: focus not set');
+        if (sent.indexOf('CMD:CAP:CH:6') < 0 || sent.indexOf('CMD:CAP:FOCUS:a4:2b:b0:11:9c:01') < 0) capFail.push('capTargetApplied: sent ' + sent);
+        if (T.capTarget()) capFail.push('capTargetApplied: target not consumed');
+        T.capClearAck(); T.setCap(false, false);
+        T.setSend(realSend);
+    }
+}
 // Resume a card capture after the link drops (Task 6).
 if (typeof capT().capOnFrame !== 'function') capFail.push('capResume: capOnFrame not exposed');
 else {

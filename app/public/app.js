@@ -398,15 +398,34 @@
                     m.rssi != null ? m.rssi + ' dBm' : '', m.ch ? 'ch ' + m.ch : '']
                 .filter(Boolean).filter(function (v, i, a) { return a.indexOf(v) === i; }).join(' · ');
         }
+        // Long-press a row: a sheet with Copy and Capture (user, 2026-12-02).
+        let rowActMac = null;
         document.addEventListener('contextmenu', (e) => {
             const r = e.target.closest && e.target.closest('#targets-list [data-copy]');
             const m = r && liveMatches[r.dataset.copy];
             if (!m) return;
             e.preventDefault();
-            const txt = rowCopyText(m);
-            Promise.resolve(navigator.clipboard && navigator.clipboard.writeText(txt))
-                .then(() => showToast('Copied ' + m.mac, '✓'), () => showToast('Copy failed', '✕'));
+            rowActMac = r.dataset.copy;
+            document.getElementById('row-act-title').textContent = rowCopyText(m);
+            document.getElementById('row-act-modal').classList.add('active');
         });
+        function rowAct(what) {
+            document.getElementById('row-act-modal').classList.remove('active');
+            const m = rowActMac && liveMatches[rowActMac];
+            if (!m) return;
+            if (what === 'copy') {
+                Promise.resolve(navigator.clipboard && navigator.clipboard.writeText(rowCopyText(m)))
+                    .then(() => showToast('Copied ' + m.mac, '✓'), () => showToast('Copy failed', '✕'));
+                return;
+            }
+            if (capturing) { showToast('A capture is already running', '…'); openFinder(); return; }
+            const lab = labelOf(m);
+            const wifi = m.protocol === 'WiFi';
+            if (/\s/.test(m.mac)) { openFinder(); return; }   // a summary row (Tag flood) has no device to pick
+            capSetTarget({ mac: String(m.mac).toLowerCase(), ch: wifi && m.ch ? m.ch : 0,
+                           label: (lab && lab.name) || m.name || m.ssid || m.mac });
+            openFinder();
+        }
         document.addEventListener('click', (e) => {
             const t = e.target.closest('#tabbar button');
             if (t) { showTab(t.dataset.tab); return; }
@@ -1699,7 +1718,9 @@
         let capFileName = null;
         let capBuf = '';              // accumulates CAP lines between file flushes
         let capFlushTimer = null;
-        let capReqSecs = 300;
+        // ponytail: no duration picker (user, 2026-12-02). Stop ends a capture;
+        // the hour only bounds a forgotten one, since the detector is paused.
+        let capReqSecs = 3600;
         let capToSd = false;          // this capture is being written to the board's SD card
         let capSdFile = null;         // the card file name, from the started ack
         let capStat = { wifi: 0, ble: 0, drops: 0, remain: 0 };
@@ -1740,6 +1761,52 @@
                    p(d.getHours()) + p(d.getMinutes()) + p(d.getSeconds());
         }
 
+        // What to capture: a device picked from Sweep (long-press -> Capture)
+        // and/or a channel from the Lock sheet. Applied when the board says the
+        // capture started (a lock needs a running capture). Memory only.
+        let capTarget = null;   // { mac, ch, label }
+        function capSetTarget(t) { capTarget = t && (t.mac || t.ch) ? t : null; paintCapTarget(); }
+        function capApplyTarget() {
+            const t = capTarget;
+            capTarget = null;
+            if (!t) return;
+            if (t.ch) sendCommand({ raw: 'CMD:CAP:CH:' + t.ch });
+            if (t.mac && liveCap) { liveCap.focus = ''; capSetFocus(t.mac); }
+            paintCapTarget();
+        }
+        function paintCapTarget() {
+            const el = document.getElementById('cap-target');
+            if (!el) return;
+            const t = capTarget;
+            el.innerHTML = !t ? 'Target: <b>everything</b>'
+                : 'Target: <b>' + esc(t.label || t.mac || 'channel ' + t.ch) + '</b>' +
+                  (t.mac && t.label !== t.mac ? ' <span class="cap-legend">' + esc(t.mac) + '</span>' : '') +
+                  (t.ch && (t.mac || t.label) ? ' · ch ' + t.ch : '') + ' <button class="cap-chip on" onclick="capSetTarget(null)">clear</button>';
+        }
+        // The channels the board actually hops (mode_capture's hop list): the
+        // S3 1-11; the C5 by its band setting (c5_radio.h c5BuildHop).
+        function capLockChannels(band) {
+            const g24 = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11], g5 = [36, 40, 44, 48, 149, 153, 157, 161, 165];
+            if (band === null || band === undefined) return g24;
+            return (band === 2 ? [] : g24).concat(band === 1 ? [] : g5);
+        }
+        function openLockSheet() {
+            const cur = capturing ? (liveCap && liveCap.lock) || 0 : (capTarget && capTarget.ch) || 0;
+            document.getElementById('lock-grid').innerHTML = [0].concat(capLockChannels(bandId)).map(c =>
+                '<button class="ctrl-btn' + (c === cur ? ' on' : '') + '" data-lockch="' + c + '">' + (c ? c : 'All') + '</button>').join('');
+            document.getElementById('lock-modal').classList.add('active');
+        }
+        function pickLock(ch) {
+            document.getElementById('lock-modal').classList.remove('active');
+            if (capturing) { sendCommand({ raw: 'CMD:CAP:CH:' + ch }); return; }   // the echo paints it
+            const t = capTarget || {};
+            capSetTarget({ mac: t.mac || '', label: t.label || '', ch: ch });
+        }
+        document.addEventListener('click', e => {
+            const b = e.target.closest && e.target.closest('#lock-grid [data-lockch]');
+            if (b) pickLock(+b.dataset.lockch);
+        });
+
         // Capture now lives inline on the Finder page; this just opens it.
         function openCapture() { openFinder(); }
         // "Done" on the finished-capture panel: reset back to the idle state
@@ -1751,11 +1818,6 @@
             if (!capturing) { capStat = { wifi: 0, ble: 0, drops: 0, remain: capReqSecs }; }
             paintCapture();
             renderFinds();
-        }
-        function pickCapDuration(secs) {
-            capReqSecs = secs;
-            document.querySelectorAll('.cap-dur').forEach(b =>
-                b.classList.toggle('on', Number(b.dataset.secs) === secs));
         }
 
         function paintCapture() {
@@ -1785,7 +1847,8 @@
             // Never disable Start: a disabled button swallows the tap, and then
             // nothing says why. startCapture() explains instead.
             if (capturing) {
-                const m = Math.floor(capStat.remain / 60), s = capStat.remain % 60;
+                const up = Math.max(0, capReqSecs - (capStat.remain || capReqSecs));   // elapsed, not remaining
+                const m = Math.floor(up / 60), s = up % 60;
                 document.getElementById('cap-remain').textContent = m + ':' + String(s).padStart(2, '0');
                 capPaintLive(true);
             }
@@ -1998,7 +2061,7 @@
                     ? 'The board stopped answering mid-capture. What reached the card is kept.'
                     : 'The board stopped answering mid-capture. The partial capture was kept.', false);
             }, CAP_STALL_MS);
-            if ('started' in cap) { if (cap.file) { capSdFile = cap.file; if (liveCap) liveCap.file = cap.file; } return; }
+            if ('started' in cap) { if (cap.file) { capSdFile = cap.file; if (liveCap) liveCap.file = cap.file; } capApplyTarget(); return; }
             if (liveCap) {
                 liveCap.lock = cap.lock || 0;
                 liveCap.drops = cap.drops || 0;
@@ -5662,7 +5725,7 @@
         if (typeof window !== 'undefined') {
             // Capture internals for selftest.js (the live-capture checks live there).
             window.__signalsweepDisconnect = why => onDeviceDisconnected(why);
-            window.__capT = () => ({ capHold: v => { capHold = v; }, capAckArmed: () => capAckTimer !== null,
+            window.__capT = () => ({ setSend: f => { const o = sendCommand; sendCommand = f; return o; }, capLockChannels, capSetTarget, capTarget: () => capTarget, capHold: v => { capHold = v; }, capAckArmed: () => capAckTimer !== null,
                                      capClearAck: () => { clearTimeout(capAckTimer); capAckTimer = null; }, capOnFrame, capArmResume, capturing: () => capturing, capSdFile: () => capSdFile,
                                      capLinkLost: () => capLinkLost, setLinkLost: v => { capLinkLost = v; },
                                      setCap: (c, sd) => { capturing = c; capToSd = sd; if (!c) liveCap = null; },
