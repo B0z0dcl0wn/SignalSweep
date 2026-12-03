@@ -1391,20 +1391,28 @@ if (typeof global.__capT === 'function' && typeof capT().liveCapReset === 'funct
     T.capIngest({ ...evil, ssid: '<img src=x onerror=alert(1)>' }, false);
     T.capIngest({ ...T.capSummarize(capGoldenRows[12].rec), ssid: '"><b>' }, false);
     T.capIngest({ ...T.capSummarize(capGoldenRows[3].rec), ssid: '<script>' }, false);
-    for (const tab of ['aps', 'clients', 'ble']) {
-        T.capSetTab(tab);
-        T.capPaintLive(true); T.capPaintLive(false);
-        const html = Object.values(els).map(e => e.innerHTML).join('\n');
-        if (/<img|"><b>|<script>/.test(html)) capFail.push('capRenderEscapes: raw markup on tab ' + tab);
-        if (tab === 'aps' && html.indexOf('&lt;img') < 0) capFail.push('capRenderEscapes: AP essid not shown');
-    }
-    if (!els['cap-ticker'] || els['cap-ticker'].innerHTML.indexOf('BEACON') < 0) capFail.push('capRenderEscapes: ticker empty');
+    T.capPaintLive(true); T.capPaintLive(false);
+    const html = Object.values(els).map(e => e.innerHTML).join('\n');
+    if (/<img|"><b>|<script>/.test(html)) capFail.push('capRenderEscapes: raw markup');
+    if (html.indexOf('&lt;img') < 0) capFail.push('capRenderEscapes: AP name not shown');
+    const feed = (els['cap-ticker'] || {}).innerHTML || '';
+    if (feed.indexOf('BEACON') < 0) capFail.push('capRenderEscapes: feed empty');
+    // capFeedTargets (style A, 2026-12-02): every feed line is the tap target,
+    // carrying its MAC, and a Wi-Fi line its channel.
+    if (!/class="tk[^"]*" data-mac="[0-9a-f:]{17}" data-ch="6"/.test(feed)) capFail.push('capFeedTargets: beacon line has no data-mac/data-ch');
+    if (/data-ch="[^"]*">BLE/.test(feed)) capFail.push('capFeedTargets: a BLE line offers a channel lock');
+    if (!/\d+ APs? · \d+ clients? · \d+ BLE/.test((els['cap-counts'] || {}).textContent || '')) capFail.push('capFeedTargets: no AP/client/BLE count line');
     global.document.getElementById = realGet;
     // capDistanceRules: no text filter / checkboxes / Pause; our tags; no seq/time in the ticker.
     const run = (htmlSrc.match(/<div id="cap-running"[\s\S]*?<div id="cap-done"/) || [''])[0];
     if (!run) capFail.push('capDistanceRules: #cap-running not found');
     if (/<input/i.test(run)) capFail.push('capDistanceRules: an <input> in the live screen');
     if (/Pause/i.test(run)) capFail.push('capDistanceRules: a Pause control');
+    // capStyleA: the feed fills the screen; no tables, no tabs (user, 2026-12-02:
+    // the tables pushed the stations off screen).
+    if (/cap-table|cap-tabs/.test(run) || !/id="cap-counts"/.test(run)) capFail.push('capStyleA: tables/tabs still in the live screen');
+    // capScrollsToRun: starting a capture scrolls the page header away.
+    if (!/scrollIntoView/.test(fnSrc('paintCapture'))) capFail.push('capScrollsToRun: paintCapture never scrolls the live screen up');
     const paint = fnSrc('capPaintLive') + fnSrc('capTickerLine');
     if (!paint) capFail.push('capDistanceRules: capPaintLive not found');
     if (/MGMT\/|\.ts\b|toFixed\(3\)|\.seq\b/.test(paint)) capFail.push('capDistanceRules: ticker carries a seq/time or MGMT/ tag');
@@ -1467,6 +1475,10 @@ else {
     T.capHold(false);
     T.capPaintLive(true);
     if (T.liveCap().paints !== before + 1) capFail.push('capHoldUnderFinger: never repainted after release');
+    T.capHold(true);
+    T.capPaintLive(false);
+    if (T.liveCap().paints !== before + 1) capFail.push('capHoldUnderFinger: the feed moved under a finger');
+    T.capHold(false);
     // capLockKeepsWatchdog: a lock reply leaves the stall alarm armed.
     T.setCap(true, false);
     T.liveCapReset(null, false);

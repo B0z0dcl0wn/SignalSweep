@@ -231,33 +231,29 @@
         }
         .finder-topbar h2 { margin: 0; color: var(--accent-cyan); font-size: 1.3rem; }
         /* Site Survey live capture: airodump-style tables under capture stats. */
-        .cap-chips { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-bottom:8px; }
+        .cap-chips { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:10px; }
         #cap-state { display:contents; }
-        .cap-chip { font-family:var(--mono); font-size:0.75rem; border:1px solid color-mix(in srgb, var(--ss-cyan) 40%, transparent);
-            color:var(--ss-cyan); border-radius:12px; padding:3px 10px; background:none; min-height:28px; }
+        .cap-chip { font-family:var(--mono); font-size:0.95rem; border:1px solid color-mix(in srgb, var(--ss-cyan) 40%, transparent);
+            color:var(--ss-cyan); background:none; border-radius:999px; padding:6px 12px; }
         .cap-chip.rec { color:var(--ss-cat-alpr); border-color:color-mix(in srgb, var(--ss-cat-alpr) 40%, transparent); }
         .cap-chip.on { background:var(--ss-cyan); color:var(--ss-bg); }
         button.cap-chip::after { content:' \2715'; }
         .cap-linklost { color:var(--ss-cat-other); }
-        .cap-tiles { display:grid; grid-template-columns:repeat(4, 1fr); gap:6px; margin-bottom:8px; }
-        .cap-tiles > div { background:var(--ss-panel-raised); border-radius:8px; padding:6px 2px; text-align:center; }
-        .cap-tiles b { display:block; font-family:var(--mono); font-variant-numeric:tabular-nums; color:var(--ss-cyan); font-size:1.05rem; }
-        .cap-tiles span { color:var(--ss-text-muted); font-size:0.7rem; }
-        .cap-mix { display:flex; height:8px; border-radius:4px; overflow:hidden; background:var(--ss-panel-raised); }
+        .cap-tiles { display:grid; grid-template-columns:repeat(4, 1fr); gap:6px; margin-bottom:10px; }
+        .cap-tiles > div { background:var(--ss-panel-raised); border-radius:8px; padding:8px 2px; text-align:center; }
+        .cap-tiles b { display:block; font-family:var(--mono); font-variant-numeric:tabular-nums; color:var(--ss-cyan); font-size:1.4rem; }
+        .cap-tiles span { color:var(--ss-text-muted); font-size:0.9rem; }
+        .cap-mix { display:flex; height:10px; border-radius:5px; overflow:hidden; background:var(--ss-panel-raised); }
         .cap-mix i { display:block; }
-        .cap-legend { color:var(--ss-text-muted); font-size:0.72rem; margin:4px 0 8px; }
-        .cap-tabs { display:flex; gap:6px; margin-bottom:6px; }
-        .cap-tabs button { flex:1; min-width:0; padding:6px 4px; }
-        .cap-tblwrap { overflow-x:auto; }
-        .cap-tbl { width:100%; border-collapse:collapse; font-family:var(--mono); font-size:0.72rem; font-variant-numeric:tabular-nums; }
-        .cap-tbl th, .cap-tbl td { font-family:var(--mono); }   /* the global * rule resets fonts per element */
-        .cap-tbl th { color:var(--ss-text-muted); text-align:left; font-weight:normal; border-bottom:1px solid var(--ss-panel-raised); padding:2px 4px; }
-        .cap-tbl td { padding:5px 4px; white-space:nowrap; }
-        .cap-tbl tr[data-mac] { cursor:pointer; -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; }
-        .cap-tbl tr.focus td { background:color-mix(in srgb, var(--ss-cyan) 14%, transparent); }
+        .cap-legend { color:var(--ss-text-muted); font-size:0.9rem; margin:6px 0 8px; }
+        .cap-counts { font-family:var(--mono); font-size:1rem; color:var(--ss-text); margin:4px 0; }
+        /* The feed is the screen (style A): it fills what is left below the stats. */
         .cap-ticker div { font-family:var(--mono); }
-        .cap-ticker { background:var(--ss-bg); border-radius:8px; padding:6px 8px; margin-top:8px; height:9.5em; overflow:hidden;
-            font-family:var(--mono); font-size:0.68rem; line-height:1.35; white-space:pre; display:flex; flex-direction:column; justify-content:flex-end; }
+        .cap-ticker { background:var(--ss-bg); border-radius:8px; padding:6px 8px; margin-top:8px; height:max(16em, calc(100dvh - 420px)); overflow:hidden;
+            font-family:var(--mono); font-size:0.86rem; line-height:1.55; white-space:pre; display:flex; flex-direction:column; justify-content:flex-end; }
+        .cap-ticker .tk { overflow:hidden; text-overflow:ellipsis; flex:none; cursor:pointer;
+            -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; }
+        .cap-ticker .tk.focus { background:color-mix(in srgb, var(--ss-cyan) 14%, transparent); }
         .tk-beacon { color:var(--ss-cat-drone); } .tk-probe { color:var(--ss-cat-other); } .tk-data { color:var(--ss-live); }
         .tk-mgmt { color:var(--ss-text-muted); } .tk-ble { color:var(--ss-cat-tracker); }
         .mix-beacon { background:var(--ss-cat-drone); } .mix-probe { background:var(--ss-cat-other); } .mix-data { background:var(--ss-live); }
@@ -1160,11 +1156,10 @@
                     </div>
                     <div id="cap-mix" class="cap-mix"></div>
                     <div id="cap-mix-legend" class="cap-legend"></div>
-                    <div id="cap-tabs" class="cap-tabs"></div>
-                    <div id="cap-sampled" class="cap-legend" hidden>Sampled over Bluetooth: the counts are exact, the tables are approximate.</div>
-                    <div class="cap-tblwrap"><table id="cap-table" class="cap-tbl"></table></div>
+                    <div id="cap-counts" class="cap-counts"></div>
+                    <div id="cap-sampled" class="cap-legend" hidden>Card capture: the counts are exact, the feed shows a sample.</div>
                     <div id="cap-ticker" class="cap-ticker"></div>
-                    <p class="cap-legend">Tap a row to focus on it. Long-press an AP or client to lock to its channel. Focus only filters the view; the file keeps everything.</p>
+                    <p class="cap-legend">Tap a line to focus on that device. Long-press a Wi-Fi line to lock to its channel. The file always keeps everything.</p>
                     <button class="ctrl-btn" style="width:100%;margin-top:12px;" onclick="stopCaptureManual()">Stop &amp; save now</button>
                 </div>
 
