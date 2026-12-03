@@ -2943,7 +2943,8 @@
             const name = t.ssid ? ' "' + t.ssid + '"' : '';
             const ap = t.bssid && liveCap && liveCap.aps.get(t.bssid);
             const ch = t.kind === 15 ? 0 : (ap && ap.ch) || t.ch;   // a client's channel is its AP's
-            return '<div class="tk tk-' + CAP_MIX[capMixBucket(t.kind)] + (liveCap && t.mac && liveCap.focus === t.mac ? ' focus' : '') +
+            // No focus highlight: focus already filters the feed to that device.
+            return '<div class="tk tk-' + CAP_MIX[capMixBucket(t.kind)] +
                 '" data-mac="' + esc(t.mac || '') + '"' + (ch ? ' data-ch="' + ch + '"' : '') + '>' +
                 esc(tag.padEnd(8) + ' ' + (t.mac || '-').padEnd(17) + ' ' + String(t.ch || '').padStart(3) + ' ' +
                     String(t.rssi).padStart(4) + name) + '</div>';
