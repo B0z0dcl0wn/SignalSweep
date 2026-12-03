@@ -1516,7 +1516,18 @@ else {
     T.capArmResume();
     global.setTimeout = realST;
     if (!pending || delay !== 6000) capFail.push('capResumeEndedAway: no 6 s timer armed');
-    else { try { pending(); } catch (e) {} if (T.capturing()) capFail.push('capResumeEndedAway: still capturing after 6 s of silence'); }
+    else {
+        // capEndedAwayHonest: the final counts never reached the phone, so the
+        // summary must not present the pre-drop count as the result.
+        const els = {}, realGet = global.document.getElementById;
+        global.document.getElementById = id => (els[id] = els[id] || { id, innerHTML: '', textContent: '', style: {}, hidden: false,
+            dataset: {}, classList: { add: noop, remove: noop, toggle: noop } });
+        try { pending(); } catch (e) {}
+        global.document.getElementById = realGet;
+        if (T.capturing()) capFail.push('capResumeEndedAway: still capturing after 6 s of silence');
+        const sum = (els['cap-summary'] || {}).textContent || '';
+        if (!/while (this phone was|you were) (away|disconnected)/.test(sum) || /\d+ packets/.test(sum)) capFail.push('capEndedAwayHonest: ' + JSON.stringify(sum));
+    }
     T.setCap(false, false); T.setLinkLost(false);
 }
 // Final-review fixes.

@@ -2027,7 +2027,7 @@
             clearTimeout(capResumeTimer);
             capResumeTimer = setTimeout(() => {
                 capResumeTimer = null;
-                if (capLinkLost) { capLinkLost = false; capFinishSd(); }
+                if (capLinkLost) { capLinkLost = false; capFinishSd(true); }
             }, 6000);
         }
 
@@ -2079,13 +2079,16 @@
 
         // A card capture never touches the phone's storage: say where it is and
         // how to get it.
-        function capFinishSd() {
+        // away: the capture ended while the link was down, so its final counts
+        // never reached this phone; say so rather than show the pre-drop count.
+        function capFinishSd(away) {
             capturing = false;
             capReleaseWake();
             const total = capStat.wifi + capStat.ble;
-            document.getElementById('cap-summary').textContent =
-                total + ' packets saved on the card' + (capSdFile ? ' as ' + capSdFile : '') +
-                (capStat.drops > 0 ? ', ' + capStat.drops + ' dropped' : ', none dropped') +
+            document.getElementById('cap-summary').textContent = (away
+                ? 'The capture finished while this phone was disconnected. It is saved on the card' + (capSdFile ? ' as ' + capSdFile : '')
+                : total + ' packets saved on the card' + (capSdFile ? ' as ' + capSdFile : '') +
+                  (capStat.drops > 0 ? ', ' + capStat.drops + ' dropped' : ', none dropped')) +
                 '. Download it from Settings › Recording › SD card.';
             document.getElementById('cap-path').textContent = '';
             // A photo still logs against a card capture (by its card name);
