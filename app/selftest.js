@@ -1472,6 +1472,8 @@ if (typeof global.__capT === 'function' && typeof capT().liveCapReset === 'funct
         const realSend = T.setSend(c => sent.push(c.raw || JSON.stringify(c)));
         T.setCap(false, false);
         T.capSetTarget({ mac: 'a4:2b:b0:11:9c:01', ch: 6, label: 'HomeNet' });
+        // capStartSaysTarget: the Start button names what it will capture.
+        if (!/cap-start-btn[\s\S]{0,200}textContent/.test(fn('paintCapTarget'))) capFail.push('capStartSaysTarget: Start still reads "this environment" with a target set');
         if (sent.length) capFail.push('capTargetApplied: sent before the capture started: ' + sent);
         T.liveCapReset(null, true);
         T.setCap(true, true);

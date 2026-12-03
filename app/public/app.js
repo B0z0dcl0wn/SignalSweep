@@ -1778,6 +1778,8 @@
             const el = document.getElementById('cap-target');
             if (!el) return;
             const t = capTarget;
+            const btn = document.getElementById('cap-start-btn');
+            if (btn) btn.textContent = '◉ Capture ' + (!t ? 'everything' : t.mac ? (t.label || t.mac) : 'channel ' + t.ch);
             el.innerHTML = !t ? 'Target: <b>everything</b>'
                 : 'Target: <b>' + esc(t.label || t.mac || 'channel ' + t.ch) + '</b>' +
                   (t.mac && t.label !== t.mac ? ' <span class="cap-legend">' + esc(t.mac) + '</span>' : '') +
