@@ -1265,6 +1265,13 @@ console.log('[signalsweep self-test] attack-gear rules gated by the Attack toggl
     const bad = [];
     const manifest = readFileSync(new URL('./android/app/src/main/AndroidManifest.xml', import.meta.url), 'utf8');
     if (!/android:allowBackup="false"/.test(manifest)) bad.push('allowBackup must be false');
+    // API 31+: allowBackup=false does not stop device-to-device transfer.
+    if (!/android:dataExtractionRules="@xml\/data_extraction_rules"/.test(manifest)) bad.push('dataExtractionRules missing');
+    const rules = readFileSync(new URL('./android/app/src/main/res/xml/data_extraction_rules.xml', import.meta.url), 'utf8');
+    for (const sec of ['cloud-backup', 'device-transfer']) {
+        const body = (rules.match(new RegExp('<' + sec + '>([\\s\\S]*?)</' + sec + '>')) || [])[1] || '';
+        for (const d of ['root', 'file']) if (!body.includes('domain="' + d + '" path="."')) bad.push(sec + ' must exclude ' + d);
+    }
     for (const w of ['pinKey', 'openPinGate(', 'ensurePinUnlocked', 'encryptBytes'])
         if (appSrc.includes(w)) bad.push('app.js still has ' + w);
     if (/photoName[\s\S]{0,160}CapDirectory\.Documents/.test(appSrc)) bad.push('photo written to shared Documents');
