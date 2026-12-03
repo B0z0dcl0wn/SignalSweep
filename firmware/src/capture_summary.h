@@ -171,3 +171,14 @@ static inline size_t capJsonStr(const char* in, char* out, size_t outSz) {
     out[o] = 0;
     return o;
 }
+
+// Reservoir sampling (Algorithm R): the n-th candidate of this second (1-based)
+// takes slot n-1 while the slots fill, then slot r % n if that lands inside,
+// else it is dropped. Every candidate ends up kept with equal chance size/n.
+// r is any uniform 32-bit random number (esp_random() on the board).
+static inline int capReservoirSlot(uint32_t n, uint32_t r, int size) {
+    if (n == 0) return -1;
+    if (n <= (uint32_t)size) return (int)n - 1;
+    uint32_t j = r % n;
+    return j < (uint32_t)size ? (int)j : -1;
+}

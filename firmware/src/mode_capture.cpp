@@ -113,16 +113,15 @@ static uint8_t capFocus[6];
 static bool    capFocusSet = false;
 static portMUX_TYPE focusMux = portMUX_INITIALIZER_UNLOCKED;
 // Card captures only (the phone never sees those records raw): per-type counts,
-// bytes written, and up to CAP_SAMPLES newest summaries since the last frame.
-// All drain-task-only, so no lock.
+// bytes written, and CAP_SAMPLES summaries sampled uniformly (reservoir) from
+// the records since the last frame. All drain-task-only, so no lock.
 #define CAP_SAMPLES 5
-#define CAP_SAMPLE_PER_SEC 20   // full summaries per second: the drain task's cost guard
 static char       capSdName[13] = "";
 static uint32_t   capSdBytes = 0;
 static uint32_t   capMix[5];
 static CapSummary capSamp[CAP_SAMPLES];
-static uint8_t    capSampN = 0, capSampHead = 0;
-static uint16_t   capSampThisSec = 0;
+static uint8_t    capSampN = 0;
+static uint32_t   capSampThisSec = 0;   // candidates seen since the last frame
 
 // Status/ack frames: USB as always, and BLE too (small, 1 Hz), so a capture
 // started from the phone over Bluetooth can show progress.
@@ -248,25 +247,31 @@ class CaptureScanCallbacks : public NimBLEAdvertisedDeviceCallbacks {
 #endif
 static CaptureScanCallbacks captureScanCallbacks;
 
-// Card capture: count every record by type (one frame-control read), and keep a
-// summary of at most CAP_SAMPLE_PER_SEC of them -- only focused ones when a
-// focus is set -- so the drain task's load barely moves (no extra drops).
+// Card capture: count every record by type (one frame-control read), and keep
+// CAP_SAMPLES summaries chosen uniformly across the second (reservoir), so a
+// beacon burst at the start of a second cannot crowd out the data frames.
+// Without a focus only the records the reservoir picks are summarized; with a
+// focus every record is (the match needs its addresses).
+// ponytail: summarize-to-match under focus costs one IE walk per record, about
+// what the base64 of the same record costs; an address-only peek if drops rise.
 static void capNoteForLive(const uint8_t* rec, int reclen) {
     int k = capKind(rec, (size_t)reclen);
     if (k < 0) return;
     capMix[capMixBucket((uint8_t)k)]++;
-    if (capSampThisSec >= CAP_SAMPLE_PER_SEC) return;
-    CapSummary sum;
-    if (!capSummarize(rec, (size_t)reclen, &sum)) return;
     uint8_t f[6]; bool fs;
     portENTER_CRITICAL(&focusMux);
     fs = capFocusSet; memcpy(f, capFocus, 6);
     portEXIT_CRITICAL(&focusMux);
-    if (fs && memcmp(sum.mac, f, 6) != 0 && memcmp(sum.bssid, f, 6) != 0) return;
-    capSampThisSec++;
-    capSamp[capSampHead] = sum;
-    capSampHead = (capSampHead + 1) % CAP_SAMPLES;
-    if (capSampN < CAP_SAMPLES) capSampN++;
+    CapSummary sum;
+    if (fs) {
+        if (!capSummarize(rec, (size_t)reclen, &sum)) return;
+        if (memcmp(sum.mac, f, 6) != 0 && memcmp(sum.bssid, f, 6) != 0) return;
+    }
+    int j = capReservoirSlot(++capSampThisSec, esp_random(), CAP_SAMPLES);
+    if (j < 0) return;
+    if (!fs && !capSummarize(rec, (size_t)reclen, &sum)) return;
+    capSamp[j] = sum;
+    if (j >= capSampN) capSampN = (uint8_t)(j + 1);
 }
 
 static void emitSlot(const CapSlot* s) {
@@ -330,9 +335,8 @@ static void emitStat(bool done) {
         CAP_PUT("\"file\":\"%s\",\"bytes\":%u,\"focus\":\"%s\",\"k\":[%u,%u,%u,%u,%u],\"s\":[",
                 capSdName, (unsigned)capSdBytes, fm,
                 (unsigned)capMix[0], (unsigned)capMix[1], (unsigned)capMix[2], (unsigned)capMix[3], (unsigned)capMix[4]);
-        // Oldest first, so the app appends them in arrival order.
         for (uint8_t i = 0; i < capSampN; i++) {
-            const CapSummary& c = capSamp[(capSampHead + CAP_SAMPLES - capSampN + i) % CAP_SAMPLES];
+            const CapSummary& c = capSamp[i];
             char m[18], bs[18], ss[72];
             capMacStr(c.mac, m); capMacStr(c.bssid, bs);
             capJsonStr(c.ssid, ss, sizeof(ss));
@@ -474,7 +478,7 @@ static void startCapture(uint32_t durationSecs, bool toSd) {
     capEndMs = (durationSecs > 0) ? millis() + durationSecs * 1000UL : 0;
     strncpy(capSdName, sdName, sizeof(capSdName));
     memset(capMix, 0, sizeof(capMix));
-    capSampN = capSampHead = 0;
+    capSampN = 0;
     capSampThisSec = 0;
     capLockCh = 0;
     portENTER_CRITICAL(&focusMux);

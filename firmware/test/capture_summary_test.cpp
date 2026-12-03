@@ -99,7 +99,33 @@ static void test_kind_order() {
     assert(CK_BLE == 15 && CK_COUNT == 16 && CK_EAPOL == 11);
 }
 
+// Reservoir sampling: every record of the second has an equal chance of being
+// one of the CAP_SAMPLES lines (the old sampler kept the start of each second,
+// so a focused AP's beacon burst hid its clients' data frames).
+static void test_reservoir() {
+    // The first `size` records fill the slots in order.
+    for (uint32_t n = 1; n <= 5; n++) assert(capReservoirSlot(n, 12345, 5) == (int)n - 1);
+    // After that: slot r % n when it lands inside, else dropped.
+    assert(capReservoirSlot(10, 3, 5) == 3);
+    assert(capReservoirSlot(10, 7, 5) == -1);
+    // Uniform: of 1000 records, the second half should hold about half the slots.
+    srand(7);
+    long late = 0;
+    const int trials = 2000;
+    for (int t = 0; t < trials; t++) {
+        int slot_from[5] = {0};
+        for (uint32_t n = 1; n <= 1000; n++) {
+            int j = capReservoirSlot(n, (uint32_t)rand() * 32768u + (uint32_t)rand(), 5);
+            if (j >= 0) slot_from[j] = (int)n;
+        }
+        for (int j = 0; j < 5; j++) if (slot_from[j] > 500) late++;
+    }
+    double frac = (double)late / (trials * 5);
+    if (frac < 0.45 || frac > 0.55) { printf("reservoir: late fraction %.3f\n", frac); assert(false); }
+}
+
 int main() {
+    test_reservoir();
     test_golden();
     test_json_ssid_escape();
     test_mix_bucket();
