@@ -1620,7 +1620,7 @@
                 const data = JSON.parse(dataStr);
                 rxOk++;
                 // Capture progress / completion frame ({"cap":{...}}).
-                if (data.cap) { handleCapStat(data.cap); return; }
+                if (data.cap) { capOnFrame(data.cap); return; }
                 // Alert-log readback header / done frame ({"logrd":{...}}).
                 if (data.logrd) { handleLogFrame(data.logrd); return; }
                 if (data.sdls) { handleSdList(data.sdls); return; }
@@ -1932,6 +1932,34 @@
         // capture (e.g. one begun over USB from a PC) can receive an unsolicited
         // frame, including a terminal error -- acting on it would delete a file
         // this session never opened. Only react while WE are capturing.
+        // Every {"cap"} frame lands here. A card frame (it names its `file`) is
+        // adopted even when this page is not capturing: that is the resume after
+        // a dropped link, or a fresh page. A frame without `file` from a capture
+        // we did not start stays ignored (it might delete a file we never opened).
+        let capResumeTimer = null;
+        function capOnFrame(cap) {
+            if (cap.file && !cap.done && !cap.error && !('started' in cap)) {
+                if (!capturing) {
+                    capturing = true; capToSd = true; capSdFile = cap.file;
+                    capStat = { wifi: 0, ble: 0, drops: 0, remain: cap.remain || 0 };
+                }
+                if (!liveCap || liveCap.file !== cap.file) liveCapReset(cap.file, true);
+            }
+            if (capLinkLost) { capLinkLost = false; clearTimeout(capResumeTimer); capResumeTimer = null; }
+            handleCapStat(cap);
+            if (capturing) paintCapture();
+        }
+        // After a reconnect: if the capture finished while we were away, no
+        // frame ever comes. Give it 6 s, then end the view with the card note.
+        function capArmResume() {
+            if (!capLinkLost) return;
+            clearTimeout(capResumeTimer);
+            capResumeTimer = setTimeout(() => {
+                capResumeTimer = null;
+                if (capLinkLost) { capLinkLost = false; capFinishSd(); }
+            }, 6000);
+        }
+
         function handleCapStat(cap) {
             if (!capturing) return;
             clearTimeout(capAckTimer); capAckTimer = null;
@@ -4822,6 +4850,7 @@
                 // requestConfig() owns its own delay and retries -- the first
                 // attempt waits for the NUS notify subscription to come up.
                 requestConfig();
+                capArmResume();   // a card capture we lost the link to: wait for its frames
                 setHostKeepalive(type === 'USB' || type === 'SERIAL');
             } else {
                 setHostKeepalive(false);
@@ -5513,9 +5542,13 @@
             // countdown no frame would ever move.
             // A card capture carries on without the link: the board is writing
             // it, not the phone. capAbort's card branch ends only the app's view.
-            if (capturing) capAbort(capToSd
-                ? 'Link lost — the board keeps capturing to the card. Download it from Settings › Recording › SD card when it\'s done.'
-                : 'Board disconnected — capture stopped, partial file kept', false);
+            // The app tells you to walk away from a card capture, so keep its
+            // view (and tables) and resume when the board's frames come back.
+            if (capturing && capToSd) {
+                capLinkLost = true;
+                clearTimeout(capAckTimer); capAckTimer = null;   // no stall alarm while away
+                capPaintLive(true);
+            } else if (capturing) capAbort('Board disconnected — capture stopped, partial file kept', false);
             clearLiveState();
             dropSightingFixes();
             updateConnectionUI(false);
@@ -5638,7 +5671,11 @@
         // without a browser. Guarded because window === global under node.
         if (typeof window !== 'undefined') {
             // Capture internals for selftest.js (the live-capture checks live there).
-            window.__capT = () => ({ capSetTab, capSetFocus, capSummarize, CAP_KINDS, CAP_MIX, capMixBucket, liveCapReset, capIngest,
+            window.__signalsweepDisconnect = why => onDeviceDisconnected(why);
+            window.__capT = () => ({ capOnFrame, capArmResume, capturing: () => capturing, capSdFile: () => capSdFile,
+                                     capLinkLost: () => capLinkLost, setLinkLost: v => { capLinkLost = v; },
+                                     setCap: (c, sd) => { capturing = c; capToSd = sd; if (!c) liveCap = null; },
+                                     capSetTab, capSetFocus, capSummarize, CAP_KINDS, CAP_MIX, capMixBucket, liveCapReset, capIngest,
                                      capIngestUsbLine, capApplyCardFrame, capRate, capPaintLive, liveCap: () => liveCap });
             window.__signalsweepSelfTest = async function () {
                 const results = {};

@@ -641,7 +641,9 @@ if (!/sendCommand\(\{ raw: 'CMD:CAP:START:' \+ capReqSecs \+ \(capToSd \? ':SD' 
 if (!/function handleCapStat\(cap\) \{\s*(\/\/[^\n]*\n\s*)*if \(!capturing\) return;\s*clearTimeout\(capAckTimer\)/.test(appSrc)) usbFail.push('cap frames no longer disarm the watchdog');
 // A board that reboots mid-capture goes silent; the app froze on its timer until force-quit.
 if (!/if \(!cap\.done\) capAckTimer = setTimeout\([\s\S]{0,300}?capAbort\([\s\S]{0,300}?CAP_STALL_MS\)/.test(appSrc)) usbFail.push('capture stall watchdog gone (frozen timer on a board reboot)');
-if (!/function onDeviceDisconnected\(why\)[\s\S]{0,1200}?if \(capturing\) capAbort\(/.test(appSrc)) usbFail.push('disconnect no longer ends a running capture');
+// A phone-file (USB) capture ends on disconnect; a card capture keeps its view
+// and resumes on reconnect (user decision 2026-12-02, capOnFrame/capArmResume).
+if (!/function onDeviceDisconnected\(why\)[\s\S]{0,1500}?if \(capturing && capToSd\) \{\s*capLinkLost = true;[\s\S]{0,300}?\} else if \(capturing\) capAbort\(/.test(appSrc)) usbFail.push('disconnect no longer ends a running USB capture / keeps a card one');
 // Back used to exitApp(): the page died, the BLE link and USB port did not, and
 // the reopened app could not re-adopt them (reconcile queried before initialize).
 if (/addListener\('backButton'[^\n]*exitApp/.test(appSrc)) usbFail.push('back button finishes the Activity again (exitApp)');
@@ -1413,6 +1415,40 @@ if (typeof global.__capT === 'function' && typeof capT().liveCapReset === 'funct
     if (!/CMD:CAP:FOCUS:/.test(fnSrc('capSetFocus'))) capFail.push('capFocusSend');
     // capLockErr: a lock problem toasts, never ends the capture.
     if (!/cap\.lockerr/.test(fnSrc('handleCapStat'))) capFail.push('capLockErr: handleCapStat ignores lockerr');
+}
+// Resume a card capture after the link drops (Task 6).
+if (typeof capT().capOnFrame !== 'function') capFail.push('capResume: capOnFrame not exposed');
+else {
+    const T = capT();
+    const frame = file => ({ wifi: 5, ble: 1, remain: 50, drops: 0, file, lock: 0, focus: '', bytes: 100, k: [1, 1, 1, 1, 1], s: [] });
+    // capIgnoresStrangerUsb: a frame without `file` is not ours to adopt.
+    T.setCap(false, false);
+    T.capOnFrame({ wifi: 5, ble: 1, remain: 50, drops: 0, lock: 0 });
+    if (T.capturing()) capFail.push('capIgnoresStrangerUsb: adopted a frame with no file');
+    // capResumeAdopts: a card frame from a capture this page did not start.
+    T.setCap(false, false);
+    T.capOnFrame(frame('CAP00012.SSC'));
+    if (!T.capturing() || T.capSdFile() !== 'CAP00012.SSC' || !T.liveCap() || T.liveCap().file !== 'CAP00012.SSC')
+        capFail.push('capResumeAdopts');
+    // capResumeKeepsTables: the link drops, the view and its tables survive;
+    // the same file keeps them, a new file starts fresh.
+    T.capOnFrame({ ...frame('CAP00012.SSC'), s: [[0, 'a4:2b:b0:11:9c:01', 'a4:2b:b0:11:9c:01', 6, -58, 'HomeNet']] });
+    try { global.__signalsweepDisconnect('test'); } catch (e) { capFail.push('capResumeKeepsTables: disconnect threw ' + e.message); }
+    if (!T.capturing() || !T.capLinkLost() || T.liveCap().aps.size !== 1) capFail.push('capResumeKeepsTables: view lost on disconnect');
+    T.capOnFrame(frame('CAP00012.SSC'));
+    if (T.capLinkLost() || T.liveCap().aps.size !== 1) capFail.push('capResumeKeepsTables: same file reset the tables');
+    T.capOnFrame(frame('CAP00013.SSC'));
+    if (T.liveCap().aps.size !== 0 || T.liveCap().file !== 'CAP00013.SSC') capFail.push('capResumeKeepsTables: new file kept old tables');
+    // capResumeEndedAway: reconnect, no frame within 6 s -> the view ends.
+    T.setCap(true, true);
+    T.setLinkLost(true);
+    const realST = global.setTimeout; let pending = null, delay = 0;
+    global.setTimeout = (fn, ms) => { if (ms >= 6000) { pending = fn; delay = ms; return 1; } return realST(fn, ms); };
+    T.capArmResume();
+    global.setTimeout = realST;
+    if (!pending || delay !== 6000) capFail.push('capResumeEndedAway: no 6 s timer armed');
+    else { try { pending(); } catch (e) {} if (T.capturing()) capFail.push('capResumeEndedAway: still capturing after 6 s of silence'); }
+    T.setCap(false, false); T.setLinkLost(false);
 }
 if (capFail.length) { console.log('FAIL: capture:', capFail); process.exit(1); }
 console.log('[signalsweep self-test] site survey live capture: ok');
