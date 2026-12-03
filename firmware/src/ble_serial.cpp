@@ -237,6 +237,7 @@ String getBleConfigJson() {
     doc["bri"] = getBrightness(); // 0 low, 1 med, 2 high
     doc["theme"] = getTheme();   // 0 classic, 1 night, 2 terminal, 3 glacier, 4 party
     doc["vol"] = getVolume();    // 0 low, 1 med, 2 high
+    doc["remind"] = getRemind(); // reminder chirp on/off
 #if CONFIG_IDF_TARGET_ESP32C5
     doc["band"] = getBand();     // 0 both, 1 2.4 GHz, 2 5 GHz (C5 only)
 #endif
@@ -848,6 +849,12 @@ void processIncomingCommand(const String& rawCommand) {
         // and answered so the app paints from the device, like the LED mode.
         if (doc["vol"].is<int>()) {
             setVolume((uint8_t)constrain(doc["vol"].as<int>(), 0, 2));
+            sendConfigReply();
+        }
+
+        // 2c''. Reminder chirp: {"remind":bool}. Persisted, answered like vol.
+        if (doc["remind"].is<bool>()) {
+            setRemind(doc["remind"].as<bool>());
             sendConfigReply();
         }
 

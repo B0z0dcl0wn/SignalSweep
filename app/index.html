@@ -1314,6 +1314,14 @@
                     </div>
                     <p class="set-note alert-note" id="bri-note">How bright the LEDs are.</p>
                 </div>
+                <!-- Shown once the board reports `remind`; painted only from device frames. -->
+                <div id="remind-row" hidden>
+                    <div class="set-row">
+                        <span>Reminder chirp</span>
+                        <button class="set-toggle" id="btn-remind" onclick="toggleRemind()">&mdash;</button>
+                    </div>
+                    <p class="set-note alert-note">After an alert, a short chirp and glow every 15&nbsp;s while that kind of device is still in range. When the chirps stop, you have left it behind. Muted categories stay silent.</p>
+                </div>
 
                 <div class="alert-sec">Alert for</div>
                 <p class="set-note" id="alerts-dead" style="color:var(--accent-amber);margin-bottom:8px;" hidden>Sound and lights are both off, so nothing will alert.</p>

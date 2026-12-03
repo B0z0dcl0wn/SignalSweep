@@ -188,4 +188,13 @@ AlertCategory alertCategoryFromName(const char* category);
  */
 void triggerCategoryAlert(AlertCategory cat);
 
+/**
+ * @brief Reminder chirp: one short note + a brief glow in the category's colour.
+ * Returns false (nothing played) if a jingle/alarm owns the buzzer. No alert
+ * count, no log -- the caller (detector 1 Hz task) owns every gate.
+ */
+bool triggerReminderChirp(AlertCategory cat);
+void setRemind(bool on);   // persisted, sweep-bz/remind, default on
+bool getRemind();
+
 #endif // HARDWARE_MANAGER_H
