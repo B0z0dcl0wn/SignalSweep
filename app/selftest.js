@@ -1328,6 +1328,53 @@ else {
     for (const f of ['\\"k\\":[', '\\"s\\":[', '\\"bytes\\":', '\\"file\\":', '\\"focus\\":', '\\"lock\\":'])
         if (capSrc.indexOf(f) < 0) capFail.push('capLockWire: card frame lacks ' + f);
 }
+// Live model (Task 4): tables, caps, group addresses, card frames.
+if (typeof global.__capT === 'function' && typeof capT().liveCapReset === 'function') {
+    const T = capT();
+    const g = i => T.capSummarize(capGoldenRows[i].rec);
+    // capIngestTables: golden 0 beacon, 4 probe-resp, 5 ToDS data, 7 QoS null, 10 EAPOL, 12 BLE.
+    T.liveCapReset(null, false);
+    for (const i of [0, 4, 5, 7, 10, 12]) T.capIngest(g(i), false);
+    let L = T.liveCap();
+    const ap = L.aps.get('a4:2b:b0:11:9c:01');
+    if (!ap || ap.bcn !== 2 || ap.data < 2 || ap.essid !== 'HomeNet') capFail.push('capIngestTables: AP row ' + JSON.stringify(ap));
+    const cl = L.clients.get('3c:22:fb:0e:77:a1');
+    if (!cl || cl.ap !== 'a4:2b:b0:11:9c:01') capFail.push('capIngestTables: client row ' + JSON.stringify(cl));
+    const bl = L.ble.get('c8:4b:00:00:00:10');
+    if (!bl || bl.name !== 'Govee_H5075') capFail.push('capIngestTables: BLE row');
+    if (L.mix[0] !== 1 || L.mix[1] !== 1 || L.pkts !== 6) capFail.push('capIngestTables: mix/pkts ' + L.mix + ' ' + L.pkts);
+    // capNoGroupClients: FromDS to broadcast is not a client.
+    T.liveCapReset(null, false);
+    T.capIngest(g(6), false);
+    if (T.liveCap().clients.size !== 0) capFail.push('capNoGroupClients: broadcast became a client');
+    // capIngestCaps: bounded tables, no paint per record.
+    T.liveCapReset(null, false);
+    const base = T.capSummarize(capGoldenRows[0].rec), bb = T.capSummarize(capGoldenRows[12].rec);
+    for (let i = 0; i < 10000; i++) {
+        const m = '02:00:00:' + [i >> 16, (i >> 8) & 255, i & 255].map(x => x.toString(16).padStart(2, '0')).join(':');
+        T.capIngest({ ...base, mac: m, bssid: m }, false);
+        T.capIngest({ ...bb, mac: m }, false);
+    }
+    L = T.liveCap();
+    if (L.aps.size !== 300 || L.ble.size !== 500) capFail.push('capIngestCaps: aps ' + L.aps.size + ' ble ' + L.ble.size);
+    if (L.paints !== 0) capFail.push('capIngestCaps: painted ' + L.paints + ' times during ingest');
+    // capCardFrame: a card frame sets the exact tiles and feeds the sample.
+    T.liveCapReset('CAP00012.SSC', true);
+    T.capApplyCardFrame({ wifi: 10, ble: 2, bytes: 4096, k: [5, 2, 3, 0, 2], drops: 1, lock: 6, focus: '',
+                          s: [[0, 'a4:2b:b0:11:9c:01', 'a4:2b:b0:11:9c:01', 6, -58, 'HomeNet']] });
+    L = T.liveCap();
+    if (L.pkts !== 12 || L.bytes !== 4096 || L.mix.join() !== '5,2,3,0,2' || L.lock !== 6 || L.aps.size !== 1 || L.drops !== 1)
+        capFail.push('capCardFrame: ' + JSON.stringify({ pkts: L.pkts, bytes: L.bytes, mix: L.mix, lock: L.lock, aps: L.aps.size }));
+    // capUsbLine: a raw CAP: line counts its bytes and ingests; a torn one does not.
+    T.liveCapReset(null, false);
+    const b64line = Buffer.from(capGoldenRows[0].rec).toString('base64');
+    T.capIngestUsbLine(b64line);
+    T.capIngestUsbLine(Buffer.from(capGoldenRows[15].rec).toString('base64'));
+    L = T.liveCap();
+    const tornLine = Buffer.from(capGoldenRows[15].rec).toString('base64');
+    if (L.bytes !== b64line.length + 1 + tornLine.length + 1) capFail.push('capUsbLine: bytes ' + L.bytes);   // the file holds both
+    if (L.pkts !== 1 || L.torn !== 1 || L.aps.size !== 1) capFail.push('capUsbLine: pkts ' + L.pkts + ' torn ' + L.torn);
+} else capFail.push('capLiveModel: liveCapReset not exposed');
 if (capFail.length) { console.log('FAIL: capture:', capFail); process.exit(1); }
 console.log('[signalsweep self-test] site survey live capture: ok');
 

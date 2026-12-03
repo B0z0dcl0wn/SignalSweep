@@ -1597,6 +1597,7 @@
             // them straight to the file writer before the JSON parser sees them.
             if (capturing && dataStr.charCodeAt(0) === 67 /* 'C' */ && dataStr.startsWith('CAP:')) {
                 capAppend(dataStr.slice(4));
+                capIngestUsbLine(dataStr.slice(4));
                 return;
             }
             // Alert-log readback payload, same shape as CAP: -- raw base64, not
@@ -1826,6 +1827,7 @@
                 capFileName = null;
                 capSdFile = null;
                 capStat = { wifi: 0, ble: 0, drops: 0, remain: capReqSecs };
+                liveCapReset(null, true);
                 capturing = true;
                 sendCommand({ raw: 'CMD:CAP:START:' + capReqSecs + (capToSd ? ':SD' : '') });
                 capArmAck(false);
@@ -1848,6 +1850,8 @@
                 showToast('Could not create capture file', '✕');
                 return;
             }
+            liveCapReset(null, false);
+            liveCap.bytes = header.length;
             capturing = true;
             capAcquireWake();   // keep the screen on so the OS can't kill the capture
             sendCommand({ raw: 'CMD:CAP:START:' + capReqSecs + (capToSd ? ':SD' : '') });
@@ -1944,7 +1948,12 @@
                     ? 'The board stopped answering mid-capture. What reached the card is kept.'
                     : 'The board stopped answering mid-capture. The partial capture was kept.', false);
             }, CAP_STALL_MS);
-            if ('started' in cap) { if (cap.file) capSdFile = cap.file; return; }
+            if ('started' in cap) { if (cap.file) { capSdFile = cap.file; if (liveCap) liveCap.file = cap.file; } return; }
+            if (liveCap) {
+                liveCap.lock = cap.lock || 0;
+                liveCap.drops = cap.drops || 0;
+                if (capToSd) capApplyCardFrame(cap);
+            }
             capStat.wifi = cap.wifi || 0;
             capStat.ble = cap.ble || 0;
             capStat.drops = cap.drops || 0;
@@ -2707,6 +2716,105 @@
                 i += 2 + l;
             }
             return out;
+        }
+
+        // ---- Live capture model ----
+        // USB: every CAP: record is summarized here (exact). Card capture: the
+        // board's 1 Hz frame carries exact counts plus <= 5 sampled lines, so the
+        // tables are approximate (`sampled`). Memory only; cleared per capture.
+        const CAP_CAPS = { aps: 300, clients: 500, ble: 500 };
+        const CAP_TICKER = 40;
+        let liveCap = null;
+        let capTickerTimer = null, capTableTimer = null;
+        function liveCapReset(file, sampled) {
+            liveCap = { file: file || null, sampled: !!sampled, pkts: 0, bytes: 0, mix: [0, 0, 0, 0, 0],
+                        drops: 0, lock: 0, focus: '', aps: new Map(), clients: new Map(), ble: new Map(),
+                        ticker: [], rate: [], torn: 0, paints: 0 };
+        }
+        // Insert/refresh one row; when full, drop the row heard longest ago.
+        // ponytail: linear eviction scan, fine at 500 rows; a heap if caps grow.
+        function capRow(map, key, cap, make) {
+            let r = map.get(key);
+            if (!r) {
+                if (map.size >= cap) {
+                    let oldK = null, oldT = Infinity;
+                    for (const [k, v] of map) if (v.seen < oldT) { oldT = v.seen; oldK = k; }
+                    map.delete(oldK);
+                }
+                r = make();
+                map.set(key, r);
+            }
+            r.seen = Date.now();
+            return r;
+        }
+        const capGroup = m => !m || (parseInt(m.slice(0, 2), 16) & 1) === 1;
+        function capIngest(s, viaSample) {
+            if (!liveCap || !s) return;
+            if (!viaSample) { liveCap.pkts++; liveCap.mix[capMixBucket(s.kind)]++; }
+            liveCap.ticker.push(s);
+            if (liveCap.ticker.length > CAP_TICKER) liveCap.ticker.shift();
+            const k = s.kind;
+            if (k === 15) {
+                const r = capRow(liveCap.ble, s.mac, CAP_CAPS.ble, () => ({ mac: s.mac, name: '', pwr: 0, adv: 0 }));
+                r.pwr = s.rssi; r.adv++;
+                if (s.ssid) r.name = s.ssid;
+            } else if ((k === 0 || k === 2) && s.bssid) {
+                const r = capRow(liveCap.aps, s.bssid, CAP_CAPS.aps, () => ({ bssid: s.bssid, ch: 0, pwr: 0, bcn: 0, data: 0, essid: '' }));
+                r.ch = s.ch; r.pwr = s.rssi; r.bcn++;
+                if (s.ssid) r.essid = s.ssid;
+            }
+            const isData = k === 3 || k === 4 || k === 5 || k === 11 || k === 14;
+            if (isData && s.bssid) { const ap = liveCap.aps.get(s.bssid); if (ap) ap.data++; }
+            if ((isData && k !== 14) || k === 1) {
+                if (capGroup(s.mac)) return;   // broadcast/multicast is not a station
+                const r = capRow(liveCap.clients, s.mac, CAP_CAPS.clients, () => ({ mac: s.mac, ap: '', ch: 0, pwr: 0, pkts: 0, probes: [] }));
+                r.pwr = s.rssi; r.pkts++; r.ch = s.ch;
+                if (k !== 1 && s.bssid && !capGroup(s.bssid)) r.ap = s.bssid;
+                if (k === 1 && s.ssid && r.probes.indexOf(s.ssid) < 0 && r.probes.length < 5) r.probes.push(s.ssid);
+            }
+            if (!viaSample) capSchedulePaint();
+        }
+        function capIngestUsbLine(b64) {
+            if (!liveCap) return;
+            liveCap.bytes += b64.length + 1;   // the line as the file gets it
+            let s = null;
+            try { s = capSummarize(unb64(b64)); } catch (e) {}
+            if (!s) { liveCap.torn++; return; }
+            capIngest(s, false);
+        }
+        function capApplyCardFrame(cap) {
+            if (!liveCap) return;
+            liveCap.pkts = (cap.wifi || 0) + (cap.ble || 0);
+            if (typeof cap.bytes === 'number') liveCap.bytes = cap.bytes;
+            if (Array.isArray(cap.k) && cap.k.length === 5) liveCap.mix = cap.k.slice();
+            liveCap.drops = cap.drops || 0;
+            liveCap.lock = cap.lock || 0;
+            if (typeof cap.focus === 'string') liveCap.focus = cap.focus;
+            for (const r of (cap.s || [])) {
+                if (!Array.isArray(r) || r.length < 6 || !(r[0] >= 0 && r[0] < CAP_KINDS.length)) continue;
+                capIngest({ kind: r[0], mac: String(r[1]), bssid: String(r[2]), ch: +r[3], rssi: +r[4], ssid: String(r[5]) }, true);
+            }
+            capSchedulePaint();
+        }
+        // Packets per second over the last ~second (sampled at paint time).
+        function capRate() {
+            if (!liveCap) return 0;
+            const now = Date.now(), r = liveCap.rate;
+            r.push([now, liveCap.pkts]);
+            while (r.length > 2 && now - r[1][0] >= 1000) r.shift();
+            if (r.length > 6) r.shift();
+            const dt = (now - r[0][0]) / 1000;
+            return dt > 0 ? Math.round((liveCap.pkts - r[0][1]) / dt) : 0;
+        }
+        // Never paint per record: the ticker at most every 250 ms, the rest
+        // once a second. Timers, not rAF (rAF stops on a hidden page).
+        function capSchedulePaint() {
+            if (!capTickerTimer) capTickerTimer = setTimeout(() => { capTickerTimer = null; capPaintLive(false); }, 250);
+            if (!capTableTimer) capTableTimer = setTimeout(() => { capTableTimer = null; capPaintLive(true); }, 1000);
+        }
+        function capPaintLive(tables) {
+            if (!liveCap) return;
+            liveCap.paints++;
         }
 
         function analyzeCaptureText(text) {
@@ -5412,7 +5520,8 @@
         // without a browser. Guarded because window === global under node.
         if (typeof window !== 'undefined') {
             // Capture internals for selftest.js (the live-capture checks live there).
-            window.__capT = () => ({ capSummarize, CAP_KINDS, CAP_MIX, capMixBucket });
+            window.__capT = () => ({ capSummarize, CAP_KINDS, CAP_MIX, capMixBucket, liveCapReset, capIngest,
+                                     capIngestUsbLine, capApplyCardFrame, capRate, capPaintLive, liveCap: () => liveCap });
             window.__signalsweepSelfTest = async function () {
                 const results = {};
                 // Signatures page: effective strength shown for every rule,
