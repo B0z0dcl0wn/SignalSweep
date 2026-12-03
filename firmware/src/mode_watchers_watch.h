@@ -145,7 +145,7 @@ String getWatchersSignaturesJson();
  */
 void resetWatchersSignaturesToDefaults();
 
-bool updateWatchersSignaturesJson(const String& jsonContent);
+bool updateWatchersSignaturesJson(JsonArrayConst sigs);
 
 /**
  * @brief Load signature rules from LittleFS (/data/signatures.json)

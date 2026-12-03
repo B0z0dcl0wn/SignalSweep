@@ -809,7 +809,7 @@ void processIncomingCommand(const String& rawCommand) {
         // 1. Signature updates: {"signatures": [...]}. The signature list is the
         // whole detector now — one always-on mode, so there is no mode command.
         if (doc["signatures"].is<JsonArray>()) {
-            updateWatchersSignaturesJson(rawCommand);
+            updateWatchersSignaturesJson(doc["signatures"].as<JsonArrayConst>());   // no second parse (C5 heap)
             ESP_LOGI(TAG, "Command updated signature rules database");
         }
 
