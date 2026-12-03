@@ -44,7 +44,7 @@ import { spawnSync } from 'node:child_process';
         console.log('FAIL: firmware/test/run.sh:\n' + (cxx.stdout || '') + (cxx.stderr || ''));
         process.exit(1);
     } else {
-        console.log('[signalsweep self-test] attack_detectors + axon_checks + led_brightness host tests: ok');
+        console.log('[signalsweep self-test] attack_detectors + axon_checks + led_brightness + capture_summary host tests: ok');
     }
 }
 
@@ -1088,6 +1088,8 @@ for (const want of ['"3081"', '"3082"', '"3083"', '"flipper"', '"Pineapple_"', '
         regFail.push('0x034D squatter (IDO watch) is no longer dropped in matchDeviceAgainstRule()');
     if (!/axon_checks_test/.test(readFileSync(new URL('../firmware/test/run.sh', import.meta.url), 'utf8')))
         regFail.push('firmware/test/run.sh no longer runs axon_checks_test');
+    if (!/capture_summary_test/.test(readFileSync(new URL('../firmware/test/run.sh', import.meta.url), 'utf8')))
+        regFail.push('firmware/test/run.sh no longer runs capture_summary_test');
     // fe6c: the bare UUID lists (60); only a serial in its service data beeps,
     // and AxonCadabra's replayed serial never counts as Axon.
     for (const call of ruleCalls.match(/addRule\([^;]*"fe6c"[^;]*\);/gi) || [])
