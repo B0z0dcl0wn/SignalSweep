@@ -1781,11 +1781,7 @@
             if (capturing) {
                 const m = Math.floor(capStat.remain / 60), s = capStat.remain % 60;
                 document.getElementById('cap-remain').textContent = m + ':' + String(s).padStart(2, '0');
-                document.getElementById('cap-wifi').textContent = capStat.wifi;
-                document.getElementById('cap-ble').textContent = capStat.ble;
-                const d = document.getElementById('cap-drops');
-                d.textContent = capStat.drops;
-                d.style.color = capStat.drops > 0 ? 'var(--accent-red)' : '';
+                capPaintLive(true);
             }
         }
 
@@ -1939,6 +1935,14 @@
         function handleCapStat(cap) {
             if (!capturing) return;
             clearTimeout(capAckTimer); capAckTimer = null;
+            // Lock replies carry no counters: never let them zero the tiles,
+            // and a lock problem never ends a capture. The next 1 Hz frame
+            // (under a second away) re-arms the stall watchdog.
+            if (cap.lockerr) { showToast('Lock: ' + cap.lockerr, '✕'); return; }
+            if ('lock' in cap && !('wifi' in cap)) {
+                if (liveCap) { liveCap.lock = cap.lock || 0; capPaintLive(true); }
+                return;
+            }
             if (cap.error) { capAbort('Capture: ' + cap.error, !capToSd); return; }
             // Stall watchdog: the board sends a frame every second. Silence
             // means it rebooted (C5 BT-controller assert) or hung (2026-10-14);
@@ -2729,6 +2733,7 @@
         const CAP_CAPS = { aps: 300, clients: 500, ble: 500 };
         const CAP_TICKER = 40;
         let liveCap = null;
+        let capLinkLost = false;   // card capture whose link dropped (see onDeviceDisconnected)
         let capTickerTimer = null, capTableTimer = null;
         function liveCapReset(file, sampled) {
             liveCap = { file: file || null, sampled: !!sampled, pkts: 0, bytes: 0, mix: [0, 0, 0, 0, 0],
@@ -2816,9 +2821,118 @@
             if (!capTickerTimer) capTickerTimer = setTimeout(() => { capTickerTimer = null; capPaintLive(false); }, 250);
             if (!capTableTimer) capTableTimer = setTimeout(() => { capTableTimer = null; capPaintLive(true); }, 1000);
         }
+        let capTab = 'aps';
+        function capSetTab(t) { capTab = t; capPaintLive(true); }
+        const capSize = n => n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.round(n / 1024) + ' KB';
+        const capBucket = r => Math.round(r.pwr / 5);
+        const capSort = (a, b) => capBucket(b) - capBucket(a) || (a.mac || a.bssid).localeCompare(b.mac || b.bssid);
+        function capFocusHit(mac, bssid) { const f = liveCap.focus; return !f || mac === f || bssid === f; }
+        // One ticker line: our tag, who, channel, signal, name. Deliberately no
+        // sequence number and no timestamp column (design doc: keep distance).
+        function capTickerLine(t) {
+            const tag = CAP_KINDS[t.kind] || '?';
+            const name = t.ssid ? ' "' + t.ssid + '"' : '';
+            return '<div class="tk tk-' + CAP_MIX[capMixBucket(t.kind)] + '">' +
+                esc(tag.padEnd(8) + ' ' + (t.mac || '-').padEnd(17) + ' ' + String(t.ch || '').padStart(3) + ' ' +
+                    String(t.rssi).padStart(4) + name) + '</div>';
+        }
         function capPaintLive(tables) {
             if (!liveCap) return;
             liveCap.paints++;
+            const L = liveCap, $ = id => document.getElementById(id);
+            const tk = $('cap-ticker');
+            if (tk) tk.innerHTML = L.ticker.filter(t => capFocusHit(t.mac, t.bssid)).map(capTickerLine).join('');
+            if (!tables) return;
+            const set = (id, v) => { const e = $(id); if (e) e.textContent = v; };
+            set('cap-pkts', L.pkts.toLocaleString());
+            set('cap-size', capSize(L.bytes));
+            set('cap-rate', capRate() + '/s');
+            const d = $('cap-drops');
+            if (d) { d.textContent = L.drops; d.style.color = L.drops > 0 ? 'var(--accent-red)' : ''; }
+            const tot = L.mix.reduce((a, b) => a + b, 0);
+            const mx = $('cap-mix');
+            if (mx) mx.innerHTML = tot ? L.mix.map((v, i) => v ? '<i class="mix-' + CAP_MIX[i] + '" style="flex:' + v + '"></i>' : '').join('') : '';
+            set('cap-mix-legend', tot ? L.mix.map((v, i) => CAP_MIX[i] + ' ' + Math.round(100 * v / tot) + '%').join(' · ') : '');
+            const ap = L.focus && L.aps.get(L.focus);
+            const st = $('cap-state');
+            if (st) st.innerHTML = (!L.lock && !L.focus) ? '<span class="cap-chip on">Everything</span>'
+                : (L.lock ? '<button class="cap-chip on" data-capclear="lock">ch ' + L.lock + ' · only</button>' : '') +
+                  (L.focus ? '<button class="cap-chip on" data-capclear="focus">focus: ' + esc(ap && ap.essid ? ap.essid : L.focus) + '</button>' : '');
+            const sm = $('cap-sampled');
+            if (sm) sm.hidden = !L.sampled;
+            const ll = $('cap-linklost');
+            if (ll) ll.hidden = !capLinkLost;
+            const tabs = $('cap-tabs');
+            if (tabs) tabs.innerHTML = [['aps', 'APs', L.aps.size], ['clients', 'Clients', L.clients.size], ['ble', 'BLE', L.ble.size]]
+                .map(([k, n, c]) => '<button class="ctrl-btn' + (capTab === k ? ' on' : '') + '" data-captab="' + k + '">' + n + ' ' + c + '</button>').join('');
+            const row = (mac, ch, cells) => '<tr data-mac="' + esc(mac) + '"' + (ch ? ' data-ch="' + ch + '"' : '') +
+                (L.focus === mac ? ' class="focus"' : '') + '>' + cells.map(c => '<td>' + esc(c) + '</td>').join('') + '</tr>';
+            const head = cols => '<tr>' + cols.map(c => '<th>' + c + '</th>').join('') + '</tr>';
+            let html;
+            if (capTab === 'clients') {
+                html = head(['STATION', '&rarr; AP', 'CH', 'PWR', 'PKTS', 'PROBES']) + [...L.clients.values()]
+                    .filter(r => !L.focus || r.mac === L.focus || r.ap === L.focus).sort(capSort).map(r => {
+                        const a = r.ap && L.aps.get(r.ap);
+                        const ch = a ? a.ch : r.ch;   // a client's channel is its AP's
+                        return row(r.mac, ch, [r.mac, a && a.essid ? a.essid : (r.ap || '(none)'), ch || '', r.pwr, r.pkts, r.probes.join(', ')]);
+                    }).join('');
+            } else if (capTab === 'ble') {
+                html = head(['MAC', 'NAME', 'PWR', 'ADV']) + [...L.ble.values()]
+                    .filter(r => !L.focus || r.mac === L.focus).sort(capSort)
+                    .map(r => row(r.mac, 0, [r.mac, r.name, r.pwr, r.adv])).join('') +
+                    '<tr><td colspan="4" class="cap-legend">Channel lock is Wi-Fi only.</td></tr>';
+            } else {
+                html = head(['BSSID', 'CH', 'PWR', 'BCN', 'DATA', 'ESSID']) + [...L.aps.values()]
+                    .filter(r => !L.focus || r.bssid === L.focus).sort(capSort)
+                    .map(r => row(r.bssid, r.ch, [r.bssid, r.ch, r.pwr, r.bcn, r.data, r.essid || '<hidden>'])).join('');
+            }
+            const tb = $('cap-table');
+            if (tb) tb.innerHTML = html;
+        }
+        // Focus: a view filter (the file keeps everything). On a card capture
+        // the board is told too, so its 5 sampled lines come from that device.
+        function capSetFocus(mac) {
+            if (!liveCap) return;
+            liveCap.focus = liveCap.focus === mac ? '' : mac;
+            if (capToSd) sendCommand({ raw: 'CMD:CAP:FOCUS:' + liveCap.focus });
+            capPaintLive(true); capPaintLive(false);
+        }
+        // Lock: the board parks its hopper. The chip paints only from the echo.
+        function capLockRow(tr) {
+            const ch = tr && tr.dataset ? +tr.dataset.ch : 0;
+            if (!ch) { showToast('No channel known for that one yet', '✕'); return; }
+            sendCommand({ raw: 'CMD:CAP:CH:' + ch });
+            showToast('Locking to channel ' + ch + '…', '◉');
+        }
+        {
+            let lpTimer = null, lpFired = false, lpX = 0, lpY = 0;
+            const inLive = e => e.target && e.target.closest && e.target.closest('#cap-running');
+            document.addEventListener('pointerdown', e => {
+                const tr = inLive(e) && e.target.closest('tr[data-ch]');
+                lpFired = false;
+                if (!tr) return;
+                lpX = e.clientX; lpY = e.clientY;
+                lpTimer = setTimeout(() => { lpFired = true; lpTimer = null; capLockRow(tr); }, 500);
+            });
+            const cancel = () => { clearTimeout(lpTimer); lpTimer = null; };
+            document.addEventListener('pointerup', cancel);
+            document.addEventListener('pointercancel', cancel);
+            document.addEventListener('pointermove', e => { if (lpTimer && Math.hypot(e.clientX - lpX, e.clientY - lpY) > 10) cancel(); });
+            document.addEventListener('contextmenu', e => { if (inLive(e) && e.target.closest('tr[data-ch]')) e.preventDefault(); });
+            document.addEventListener('click', e => {
+                if (!inLive(e)) return;
+                if (lpFired) { lpFired = false; return; }   // the long-press already acted
+                const t = e.target.closest('[data-captab]');
+                if (t) { capSetTab(t.dataset.captab); return; }
+                const c = e.target.closest('[data-capclear]');
+                if (c) {
+                    if (c.dataset.capclear === 'lock') sendCommand({ raw: 'CMD:CAP:CH:0' });
+                    else capSetFocus(liveCap ? liveCap.focus : '');
+                    return;
+                }
+                const tr = e.target.closest('tr[data-mac]');
+                if (tr) capSetFocus(tr.dataset.mac);
+            });
         }
 
         function analyzeCaptureText(text) {
@@ -5524,7 +5638,7 @@
         // without a browser. Guarded because window === global under node.
         if (typeof window !== 'undefined') {
             // Capture internals for selftest.js (the live-capture checks live there).
-            window.__capT = () => ({ capSummarize, CAP_KINDS, CAP_MIX, capMixBucket, liveCapReset, capIngest,
+            window.__capT = () => ({ capSetTab, capSetFocus, capSummarize, CAP_KINDS, CAP_MIX, capMixBucket, liveCapReset, capIngest,
                                      capIngestUsbLine, capApplyCardFrame, capRate, capPaintLive, liveCap: () => liveCap });
             window.__signalsweepSelfTest = async function () {
                 const results = {};

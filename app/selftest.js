@@ -1375,6 +1375,45 @@ if (typeof global.__capT === 'function' && typeof capT().liveCapReset === 'funct
     if (L.bytes !== b64line.length + 1 + tornLine.length + 1) capFail.push('capUsbLine: bytes ' + L.bytes);   // the file holds both
     if (L.pkts !== 1 || L.torn !== 1 || L.aps.size !== 1) capFail.push('capUsbLine: pkts ' + L.pkts + ' torn ' + L.torn);
 } else capFail.push('capLiveModel: liveCapReset not exposed');
+// Live screen (Task 5).
+{
+    const fnSrc = name => { const m = appSrc.indexOf('function ' + name + '('); if (m < 0) return ''; const e = appSrc.indexOf('\n        }', m); return appSrc.slice(m, e + 10); };
+    // capRenderEscapes: hostile SSIDs / names render as text.
+    const T = capT();
+    const els = {};
+    const realGet = global.document.getElementById;
+    global.document.getElementById = id => (els[id] = els[id] || { id, innerHTML: '', textContent: '', style: {}, hidden: false,
+        dataset: {}, classList: { add: noop, remove: noop, toggle: noop } });
+    T.liveCapReset(null, false);
+    const evil = T.capSummarize(capGoldenRows[0].rec);
+    T.capIngest({ ...evil, ssid: '<img src=x onerror=alert(1)>' }, false);
+    T.capIngest({ ...T.capSummarize(capGoldenRows[12].rec), ssid: '"><b>' }, false);
+    T.capIngest({ ...T.capSummarize(capGoldenRows[3].rec), ssid: '<script>' }, false);
+    for (const tab of ['aps', 'clients', 'ble']) {
+        T.capSetTab(tab);
+        T.capPaintLive(true); T.capPaintLive(false);
+        const html = Object.values(els).map(e => e.innerHTML).join('\n');
+        if (/<img|"><b>|<script>/.test(html)) capFail.push('capRenderEscapes: raw markup on tab ' + tab);
+        if (tab === 'aps' && html.indexOf('&lt;img') < 0) capFail.push('capRenderEscapes: AP essid not shown');
+    }
+    if (!els['cap-ticker'] || els['cap-ticker'].innerHTML.indexOf('BEACON') < 0) capFail.push('capRenderEscapes: ticker empty');
+    global.document.getElementById = realGet;
+    // capDistanceRules: no text filter / checkboxes / Pause; our tags; no seq/time in the ticker.
+    const run = (htmlSrc.match(/<div id="cap-running"[\s\S]*?<div id="cap-done"/) || [''])[0];
+    if (!run) capFail.push('capDistanceRules: #cap-running not found');
+    if (/<input/i.test(run)) capFail.push('capDistanceRules: an <input> in the live screen');
+    if (/Pause/i.test(run)) capFail.push('capDistanceRules: a Pause control');
+    const paint = fnSrc('capPaintLive') + fnSrc('capTickerLine');
+    if (!paint) capFail.push('capDistanceRules: capPaintLive not found');
+    if (/MGMT\/|\.ts\b|toFixed\(3\)|\.seq\b/.test(paint)) capFail.push('capDistanceRules: ticker carries a seq/time or MGMT/ tag');
+    // capLockNotOptimistic: long-press sends the lock; only the echo paints it.
+    const lk = fnSrc('capLockRow');
+    if (!/CMD:CAP:CH:/.test(lk) || /liveCap\.lock\s*=/.test(lk)) capFail.push('capLockNotOptimistic');
+    // capFocusSend: a card capture steers the board's sample.
+    if (!/CMD:CAP:FOCUS:/.test(fnSrc('capSetFocus'))) capFail.push('capFocusSend');
+    // capLockErr: a lock problem toasts, never ends the capture.
+    if (!/cap\.lockerr/.test(fnSrc('handleCapStat'))) capFail.push('capLockErr: handleCapStat ignores lockerr');
+}
 if (capFail.length) { console.log('FAIL: capture:', capFail); process.exit(1); }
 console.log('[signalsweep self-test] site survey live capture: ok');
 
