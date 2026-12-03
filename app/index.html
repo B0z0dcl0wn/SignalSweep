@@ -1139,7 +1139,7 @@
                         <button class="ctrl-btn" onclick="logDevice('Surveillance Camera')"><svg class="ico" aria-hidden="true"><use href="#i-camera"/></svg> Other camera</button>
                         <button class="ctrl-btn" onclick="logDevice('Unconfirmed')"><svg class="ico" aria-hidden="true"><use href="#i-camera"/></svg> Not sure</button>
                     </div>
-                    <details style="margin-top:10px;"><summary class="set-note" style="cursor:pointer;">Pull the raw capture to a PC</summary><p class="set-note" style="font-family:monospace;font-size:0.8rem;word-break:break-all;" id="cap-path"></p></details>
+                    <details id="cap-pull" style="margin-top:10px;"><summary class="set-note" style="cursor:pointer;">Pull the raw capture to a PC</summary><p class="set-note" style="font-family:monospace;font-size:0.8rem;word-break:break-all;" id="cap-path"></p></details>
                     </div>
                     <button class="ctrl-btn" style="width:100%;margin-top:10px;" onclick="closeCapture()">Done — new capture</button>
                 </div>
@@ -1150,7 +1150,7 @@
                 <p class="set-note">Every survey on this phone, newest first. Tap one to analyze it again or log a photo against it. Photos and locations stay in the app's private storage, protected by your phone's lock screen.</p>
                 <div id="finds-list" style="margin:0.6rem 0;"></div>
                 <button class="ctrl-btn on" style="width:100%;" onclick="exportEvidenceBundle()"><svg class="ico" aria-hidden="true"><use href="#i-package"/></svg> Export evidence bundle</button>
-                <p class="set-note">Export decrypts everything to <code>Documents/signalsweep-evidence-&lt;date&gt;/</code> — photos, <code>cameras.csv</code>, <code>cameras.osm</code> and the raw captures. Grab it with the Files app, a USB file transfer, or <code>adb pull /sdcard/Documents/</code>. That folder is plaintext: delete it once it's off the phone.</p>
+                <p class="set-note">Export copies everything to <code>Documents/signalsweep-evidence-&lt;date&gt;/</code> — photos, <code>cameras.csv</code>, <code>cameras.osm</code> and the raw captures. Grab it with the Files app, a USB file transfer, or <code>adb pull /sdcard/Documents/</code>. That folder is plaintext: delete it once it's off the phone.</p>
             </section>
 
             <!-- Saved pins. Same store as the finds above,

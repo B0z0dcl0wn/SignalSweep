@@ -1740,6 +1740,7 @@
         // within the Finder page (does not close the page or stop anything).
         function closeCapture() {
             lastAnalysis = null;
+            capSdFile = null;
             paintAnalysis();
             if (!capturing) { capStat = { wifi: 0, ble: 0, drops: 0, remain: capReqSecs }; }
             paintCapture();
@@ -1960,9 +1961,11 @@
                 (capStat.drops > 0 ? ', ' + capStat.drops + ' dropped' : ', none dropped') +
                 '. Download it from Settings › Recording › SD card.';
             document.getElementById('cap-path').textContent = '';
-            // Step 2 and the adb pull both need a file on the phone; this one
-            // is on the card. capFinish()/openSurvey() show them again.
-            document.getElementById('cap-log-step').style.display = 'none';
+            // A photo still logs against a card capture (by its card name);
+            // only the adb pull needs a file on the phone. No analysis either:
+            // the packets are on the card, so the find carries no signature.
+            document.getElementById('cap-log-step').style.display = '';
+            document.getElementById('cap-pull').hidden = true;
             lastAnalysis = null;
             paintAnalysis();
             document.getElementById('cap-idle').style.display = 'none';
@@ -1989,6 +1992,7 @@
                 (capStat.drops > 0 ? ', ' + capStat.drops + ' dropped — the air was busier than USB could carry' : ', none dropped');
             document.getElementById('cap-path').textContent = 'adb pull "' + path + '"';
             document.getElementById('cap-log-step').style.display = '';
+            document.getElementById('cap-pull').hidden = false;
             // Analyze the capture we just wrote, on the phone, and surface the
             // suspect signature. This is the "signature finder".
             lastAnalysis = null;
@@ -2717,13 +2721,13 @@
                 // photo then comes back through appRestoredResult to a fresh app
                 // that has lost lastAnalysis. Stash what the find
                 // needs; the capture file beside it is already plaintext on disk.
-                try { localStorage.setItem(PENDING_FIND_KEY, JSON.stringify({ sig: sig, capture: capFileName || null, category: category })); } catch (e) {}
+                try { localStorage.setItem(PENDING_FIND_KEY, JSON.stringify({ sig: sig, capture: capFileName || capSdFile || null, category: category })); } catch (e) {}
                 let shot;
                 try {
                     shot = await window.Camera.getPhoto({ quality: 70, allowEditing: false, resultType: 'base64', source: 'CAMERA', saveToGallery: false });
                 } catch (e) { showToast('Photo cancelled', '…'); return; }
                 if (!shot || !shot.base64String) { showToast('No photo taken', '✕'); return; }
-                await saveFindFromShot(shot.base64String, sig, capFileName || null, category);
+                await saveFindFromShot(shot.base64String, sig, capFileName || capSdFile || null, category);
             }
         }
 
@@ -2915,6 +2919,7 @@
                 (lastAnalysis.wifi + lastAnalysis.ble) + ' packets (' + lastAnalysis.wifi + ' WiFi, ' + lastAnalysis.ble + ' BLE)';
             document.getElementById('cap-path').textContent = 'adb pull "/sdcard/Documents/' + name + '"';
             document.getElementById('cap-log-step').style.display = '';
+            document.getElementById('cap-pull').hidden = false;
             paintAnalysis();
             document.getElementById('cap-idle').style.display = 'none';
             document.getElementById('cap-running').style.display = 'none';
