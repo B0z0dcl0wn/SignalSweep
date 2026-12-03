@@ -1551,20 +1551,20 @@
         <div class="modal-card">
             <button class="modal-close-btn" onclick="closeLabel()">&times;</button>
             <div class="modal-header"><h2>Label this device</h2></div>
-            <input class="pin-input" id="label-name" type="text" maxlength="32" autocomplete="off" placeholder="Kitchen plug" onkeydown="if(event.key==='Enter')saveLabel()">
-            <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin:0.75rem 0">
-                <button class="ctrl-btn" data-label-icon="bulb" aria-label="Light"><svg class="ico" aria-hidden="true"><use href="#i-bulb"/></svg><span style="display:block;font-size:0.7rem">Light</span></button>
-                <button class="ctrl-btn" data-label-icon="camera" aria-label="Camera"><svg class="ico" aria-hidden="true"><use href="#i-camera"/></svg><span style="display:block;font-size:0.7rem">Camera</span></button>
-                <button class="ctrl-btn" data-label-icon="plug" aria-label="Plug"><svg class="ico" aria-hidden="true"><use href="#i-plug"/></svg><span style="display:block;font-size:0.7rem">Plug</span></button>
-                <button class="ctrl-btn" data-label-icon="speaker" aria-label="Speaker"><svg class="ico" aria-hidden="true"><use href="#i-speaker"/></svg><span style="display:block;font-size:0.7rem">Speaker</span></button>
-                <button class="ctrl-btn" data-label-icon="tv" aria-label="TV"><svg class="ico" aria-hidden="true"><use href="#i-tv"/></svg><span style="display:block;font-size:0.7rem">TV</span></button>
-                <button class="ctrl-btn" data-label-icon="thermostat" aria-label="Thermostat"><svg class="ico" aria-hidden="true"><use href="#i-thermostat"/></svg><span style="display:block;font-size:0.7rem">Thermostat</span></button>
-                <button class="ctrl-btn" data-label-icon="doorbell" aria-label="Doorbell"><svg class="ico" aria-hidden="true"><use href="#i-doorbell"/></svg><span style="display:block;font-size:0.7rem">Doorbell</span></button>
-                <button class="ctrl-btn" data-label-icon="lock" aria-label="Lock"><svg class="ico" aria-hidden="true"><use href="#i-lock"/></svg><span style="display:block;font-size:0.7rem">Lock</span></button>
-                <button class="ctrl-btn" data-label-icon="router" aria-label="Router"><svg class="ico" aria-hidden="true"><use href="#i-antenna"/></svg><span style="display:block;font-size:0.7rem">Router</span></button>
-                <button class="ctrl-btn" data-label-icon="printer" aria-label="Printer"><svg class="ico" aria-hidden="true"><use href="#i-printer"/></svg><span style="display:block;font-size:0.7rem">Printer</span></button>
-                <button class="ctrl-btn" data-label-icon="phone" aria-label="Phone"><svg class="ico" aria-hidden="true"><use href="#i-phone"/></svg><span style="display:block;font-size:0.7rem">Phone</span></button>
-                <button class="ctrl-btn" data-label-icon="other" aria-label="Other"><svg class="ico" aria-hidden="true"><use href="#i-tag"/></svg><span style="display:block;font-size:0.7rem">Other</span></button>
+            <input class="pin-input" id="label-name" style="letter-spacing:normal" type="text" maxlength="32" autocomplete="off" placeholder="Kitchen plug" onkeydown="if(event.key==='Enter')saveLabel()">
+            <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin:0.75rem 0">
+                <button class="ctrl-btn" style="min-width:0;padding:0.45rem 0.2rem" data-label-icon="bulb" aria-label="Light"><svg class="ico" aria-hidden="true"><use href="#i-bulb"/></svg><span style="display:block;font-size:0.7rem">Light</span></button>
+                <button class="ctrl-btn" style="min-width:0;padding:0.45rem 0.2rem" data-label-icon="camera" aria-label="Camera"><svg class="ico" aria-hidden="true"><use href="#i-camera"/></svg><span style="display:block;font-size:0.7rem">Camera</span></button>
+                <button class="ctrl-btn" style="min-width:0;padding:0.45rem 0.2rem" data-label-icon="plug" aria-label="Plug"><svg class="ico" aria-hidden="true"><use href="#i-plug"/></svg><span style="display:block;font-size:0.7rem">Plug</span></button>
+                <button class="ctrl-btn" style="min-width:0;padding:0.45rem 0.2rem" data-label-icon="speaker" aria-label="Speaker"><svg class="ico" aria-hidden="true"><use href="#i-speaker"/></svg><span style="display:block;font-size:0.7rem">Speaker</span></button>
+                <button class="ctrl-btn" style="min-width:0;padding:0.45rem 0.2rem" data-label-icon="tv" aria-label="TV"><svg class="ico" aria-hidden="true"><use href="#i-tv"/></svg><span style="display:block;font-size:0.7rem">TV</span></button>
+                <button class="ctrl-btn" style="min-width:0;padding:0.45rem 0.2rem" data-label-icon="thermostat" aria-label="Thermostat"><svg class="ico" aria-hidden="true"><use href="#i-thermostat"/></svg><span style="display:block;font-size:0.7rem">Thermostat</span></button>
+                <button class="ctrl-btn" style="min-width:0;padding:0.45rem 0.2rem" data-label-icon="doorbell" aria-label="Doorbell"><svg class="ico" aria-hidden="true"><use href="#i-doorbell"/></svg><span style="display:block;font-size:0.7rem">Doorbell</span></button>
+                <button class="ctrl-btn" style="min-width:0;padding:0.45rem 0.2rem" data-label-icon="lock" aria-label="Lock"><svg class="ico" aria-hidden="true"><use href="#i-lock"/></svg><span style="display:block;font-size:0.7rem">Lock</span></button>
+                <button class="ctrl-btn" style="min-width:0;padding:0.45rem 0.2rem" data-label-icon="router" aria-label="Router"><svg class="ico" aria-hidden="true"><use href="#i-antenna"/></svg><span style="display:block;font-size:0.7rem">Router</span></button>
+                <button class="ctrl-btn" style="min-width:0;padding:0.45rem 0.2rem" data-label-icon="printer" aria-label="Printer"><svg class="ico" aria-hidden="true"><use href="#i-printer"/></svg><span style="display:block;font-size:0.7rem">Printer</span></button>
+                <button class="ctrl-btn" style="min-width:0;padding:0.45rem 0.2rem" data-label-icon="phone" aria-label="Phone"><svg class="ico" aria-hidden="true"><use href="#i-phone"/></svg><span style="display:block;font-size:0.7rem">Phone</span></button>
+                <button class="ctrl-btn" style="min-width:0;padding:0.45rem 0.2rem" data-label-icon="other" aria-label="Other"><svg class="ico" aria-hidden="true"><use href="#i-tag"/></svg><span style="display:block;font-size:0.7rem">Other</span></button>
             </div>
             <div class="modal-actions"><button class="ctrl-btn on" onclick="saveLabel()">Save</button>
                 <button class="ctrl-btn" id="label-remove" onclick="removeLabel()">Remove label</button></div>

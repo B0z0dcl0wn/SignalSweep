@@ -2526,7 +2526,7 @@
             if (!body) return;
             const legacy = legacyStoreExists() ? LEGACY_NOTE : '';
             if (pinsCache.length === 0) {
-                body.innerHTML = legacy + '<div class="scope-empty">No pins yet. Tap <strong>Record</strong> on the Sweep screen and confirm a device to drop one.</div>';
+                body.innerHTML = legacy || '<div class="scope-empty">No pins yet. Tap <strong>Record</strong> on the Sweep screen and confirm a device to drop one.</div>';
             } else {
                 body.innerHTML = legacy + pinsCache.map((p, i) => {
                     const cat = categoryOf(p.category);
