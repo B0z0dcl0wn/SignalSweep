@@ -1450,6 +1450,33 @@ else {
     else { try { pending(); } catch (e) {} if (T.capturing()) capFail.push('capResumeEndedAway: still capturing after 6 s of silence'); }
     T.setCap(false, false); T.setLinkLost(false);
 }
+// Final-review fixes.
+{
+    const T = capT();
+    // capClientPwrNotAp: a FromDS frame's RSSI is the AP's; it must not set the station's PWR.
+    T.liveCapReset(null, false);
+    T.capIngest({ kind: 3, mac: '3c:22:fb:0e:77:a1', bssid: 'a4:2b:b0:11:9c:01', ch: 6, rssi: -70, ssid: '' }, false);
+    T.capIngest({ kind: 4, mac: '3c:22:fb:0e:77:a1', bssid: 'a4:2b:b0:11:9c:01', ch: 6, rssi: -40, ssid: '' }, false);
+    const c = T.liveCap().clients.get('3c:22:fb:0e:77:a1');
+    if (!c || c.pwr !== -70) capFail.push('capClientPwrNotAp: client PWR ' + (c && c.pwr));
+    // capHoldUnderFinger: no table repaint while a finger is down on the live screen.
+    T.capHold(true);
+    const before = T.liveCap().paints;
+    T.capPaintLive(true);
+    if (T.liveCap().paints !== before) capFail.push('capHoldUnderFinger: repainted the table under a finger');
+    T.capHold(false);
+    T.capPaintLive(true);
+    if (T.liveCap().paints !== before + 1) capFail.push('capHoldUnderFinger: never repainted after release');
+    // capLockKeepsWatchdog: a lock reply leaves the stall alarm armed.
+    T.setCap(true, false);
+    T.liveCapReset(null, false);
+    T.capOnFrame({ lock: 6 });
+    if (!T.capAckArmed()) capFail.push('capLockKeepsWatchdog: lock reply disarmed the stall alarm');
+    T.capOnFrame({ lockerr: 'bad channel' });
+    if (!T.capAckArmed()) capFail.push('capLockKeepsWatchdog: lockerr disarmed the stall alarm');
+    T.capClearAck();
+    T.setCap(false, false);
+}
 if (capFail.length) { console.log('FAIL: capture:', capFail); process.exit(1); }
 console.log('[signalsweep self-test] site survey live capture: ok');
 

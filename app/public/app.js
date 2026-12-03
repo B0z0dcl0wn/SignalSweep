@@ -1960,15 +1960,27 @@
             }, 6000);
         }
 
+        // A lock reply is proof of life but carries no counters: keep the stall
+        // alarm armed exactly as a 1 Hz frame would.
+        function capRearmStall() {
+            clearTimeout(capAckTimer);
+            capAckTimer = setTimeout(() => {
+                if (capturing) capAbort(capToSd
+                    ? 'The board stopped answering mid-capture. What reached the card is kept.'
+                    : 'The board stopped answering mid-capture. The partial capture was kept.', false);
+            }, CAP_STALL_MS);
+        }
+
         function handleCapStat(cap) {
             if (!capturing) return;
             clearTimeout(capAckTimer); capAckTimer = null;
             // Lock replies carry no counters: never let them zero the tiles,
             // and a lock problem never ends a capture. The next 1 Hz frame
             // (under a second away) re-arms the stall watchdog.
-            if (cap.lockerr) { showToast('Lock: ' + cap.lockerr, '✕'); return; }
+            if (cap.lockerr) { showToast('Lock: ' + cap.lockerr, '✕'); capRearmStall(); return; }
             if ('lock' in cap && !('wifi' in cap)) {
                 if (liveCap) { liveCap.lock = cap.lock || 0; capPaintLive(true); }
+                capRearmStall();
                 return;
             }
             if (cap.error) { capAbort('Capture: ' + cap.error, !capToSd); return; }
@@ -2805,7 +2817,9 @@
             if ((isData && k !== 14) || k === 1) {
                 if (capGroup(s.mac)) return;   // broadcast/multicast is not a station
                 const r = capRow(liveCap.clients, s.mac, CAP_CAPS.clients, () => ({ mac: s.mac, ap: '', ch: 0, pwr: 0, pkts: 0, probes: [] }));
-                r.pwr = s.rssi; r.pkts++; r.ch = s.ch;
+                // A FromDS frame's RSSI is the AP's, not the station's: let it link the
+                // station to its AP, never set its PWR (or you'd walk to the router).
+                if (k !== 4) { r.pwr = s.rssi; r.pkts++; r.ch = s.ch; }
                 if (k !== 1 && s.bssid && !capGroup(s.bssid)) r.ap = s.bssid;
                 if (k === 1 && s.ssid && r.probes.indexOf(s.ssid) < 0 && r.probes.length < 5) r.probes.push(s.ssid);
             }
@@ -2864,8 +2878,12 @@
                 esc(tag.padEnd(8) + ' ' + (t.mac || '-').padEnd(17) + ' ' + String(t.ch || '').padStart(3) + ' ' +
                     String(t.rssi).padStart(4) + name) + '</div>';
         }
+        // A finger is down on the live screen: hold table repaints, or the row
+        // or tab it pressed is replaced before the click lands.
+        let capHold = false;
         function capPaintLive(tables) {
             if (!liveCap) return;
+            if (tables && capHold) { capSchedulePaint(); return; }
             liveCap.paints++;
             const L = liveCap, $ = id => document.getElementById(id);
             const tk = $('cap-ticker');
@@ -2936,6 +2954,7 @@
             let lpTimer = null, lpFired = false, lpX = 0, lpY = 0;
             const inLive = e => e.target && e.target.closest && e.target.closest('#cap-running');
             document.addEventListener('pointerdown', e => {
+                capHold = !!inLive(e);
                 const tr = inLive(e) && e.target.closest('tr[data-ch]');
                 lpFired = false;
                 if (!tr) return;
@@ -2944,10 +2963,11 @@
             });
             const cancel = () => { clearTimeout(lpTimer); lpTimer = null; };
             document.addEventListener('pointerup', cancel);
-            document.addEventListener('pointercancel', cancel);
+            document.addEventListener('pointercancel', () => { cancel(); capHold = false; });
             document.addEventListener('pointermove', e => { if (lpTimer && Math.hypot(e.clientX - lpX, e.clientY - lpY) > 10) cancel(); });
             document.addEventListener('contextmenu', e => { if (inLive(e) && e.target.closest('tr[data-ch]')) e.preventDefault(); });
             document.addEventListener('click', e => {
+                capHold = false;
                 if (!inLive(e)) return;
                 if (lpFired) { lpFired = false; return; }   // the long-press already acted
                 const t = e.target.closest('[data-captab]');
@@ -5672,7 +5692,8 @@
         if (typeof window !== 'undefined') {
             // Capture internals for selftest.js (the live-capture checks live there).
             window.__signalsweepDisconnect = why => onDeviceDisconnected(why);
-            window.__capT = () => ({ capOnFrame, capArmResume, capturing: () => capturing, capSdFile: () => capSdFile,
+            window.__capT = () => ({ capHold: v => { capHold = v; }, capAckArmed: () => capAckTimer !== null,
+                                     capClearAck: () => { clearTimeout(capAckTimer); capAckTimer = null; }, capOnFrame, capArmResume, capturing: () => capturing, capSdFile: () => capSdFile,
                                      capLinkLost: () => capLinkLost, setLinkLost: v => { capLinkLost = v; },
                                      setCap: (c, sd) => { capturing = c; capToSd = sd; if (!c) liveCap = null; },
                                      capSetTab, capSetFocus, capSummarize, CAP_KINDS, CAP_MIX, capMixBucket, liveCapReset, capIngest,
