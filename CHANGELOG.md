@@ -4,6 +4,15 @@ All notable changes to SignalSweep are recorded here.
 
 ## [Unreleased]
 
+### Added -- Reminder chirp: hear when you've left it behind
+
+After a device beeps its normal category alert, the board now gives one short chirp and a brief glow in that category's colour every 15 seconds for as long as any alerted device of that category is still being heard. When the chirps stop, you are out of its range. Settings > Alerts > **Reminder chirp**, on by default, saved on the board (`{"remind":bool}`, `sweep-bz`/`remind`, echoed in `CMD:CFG` and the 1 Hz push, so the app paints the switch only from the board).
+
+- **One clock per category, not per device.** Ten AirTags in a car park make one chirp every 15 s, not ten. "Still heard" means an alerted device heard in the last 10 s. The first chirp lands a full interval after the alert, and a fresh alert in the same category restarts the clock.
+- **Every silencer applies, checked at chirp time.** A device was marked alerted before you muted its category, started a hunt, opened the easter egg or ignored it, so each of those is re-checked on every tick, not just when the alert first sounded. The buzzer mute, LED mode and theme apply the same way they do to alerts: the glow is drawn as a normal frame, so the theme recolours it and One/Off reduce it (never as a flash, which skips the theme).
+- **Reminders are not alerts.** No alert-log or SD record, no alert count, no `[ALERT]` line. The log stays one record per appearance. Over USB each chirp prints `[REMIND] category=N`, which is how the bench counts them.
+- **Bench, both boards (S3 tier1 + C5), a second board as a named target:** a chirp every 15.2 s with `alerts` and the log count flat. Zero chirps in 65 s with the category muted, while hunting, with the easter egg on, with the target ignored, and with the switch off. The chirps resumed a full interval after each gate was released. They stopped within the 10 s window when the target went receive-only. The switch survived a reboot, and it set and read back over a real BLE link on NimBLE 1.4 and 2.x. Pushes held at 59-60 a minute. The first cut (a 50 ms note every 30 s) was easy to miss by ear, so it ships at 120 ms every 15 s.
+
 ### Added -- Capture tab: watch the air while it records
 
 Captures moved off Survey onto their own tab: **Sweep · Capture · Survey · Settings**. A capture is minutes standing still with a live screen; Survey is now just what you confirmed (finds, pins, the evidence export, Erase).

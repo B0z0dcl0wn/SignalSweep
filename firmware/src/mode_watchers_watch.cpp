@@ -1025,6 +1025,39 @@ static void noteAlertForTarget(WatcherTargetInfo& t, int bestWeight, const Strin
     }
 }
 
+// Reminder chirp: once a device has alerted, a short chirp + glow in its
+// category's colour every REMIND_INTERVAL_MS (15 s) while any alerted device of that
+// category is still heard -- when the chirps stop, you have left its range.
+// One clock per CATEGORY, not per device. Never through noteAlert(): no alert
+// count, no [ALERT] line, no log record (the log is one record per appearance).
+// Every silencer is re-checked here at chirp time, because `alerted` was set
+// before any later mute, hunt, egg or ignore.
+#define REMIND_INTERVAL_MS 15000   // 30 s felt too sparse on the bench (user, 2026-12-03)
+#define REMIND_HEARD_MS    10000
+static uint32_t lastRemindMs[ALERT_GENERIC + 1];
+
+// Called from watchersPeriodicTask() under watchersMutex. Returns the category
+// to chirp, or -1. Categories with nothing alerted-and-heard have their clock
+// restarted, so the first chirp lands a full interval after the alert.
+static int dueReminderLocked(uint32_t now) {
+    uint8_t heard = 0;
+    if (getRemind() && huntMac.length() == 0 && getEggScene() == EGG_OFF) {
+        for (const auto& t : trackedTargets) {
+            if (!t.alerted || now - t.lastSeenMs > REMIND_HEARD_MS) continue;
+            AlertCategory cat = alertCategoryFromName(t.type.c_str());
+            if (!(beepMask & (1 << cat)) || (heard & (1 << cat))) continue;
+            if (isIgnoredLocked(t.mac)) continue;
+            heard |= 1 << cat;
+        }
+    }
+    int due = -1;
+    for (int c = 0; c <= ALERT_GENERIC; c++) {
+        if (!(heard & (1 << c))) lastRemindMs[c] = now;
+        else if (due < 0 && now - lastRemindMs[c] >= REMIND_INTERVAL_MS) due = c;
+    }
+    return due;
+}
+
 // Exact service-UUID match. A 4-hex-digit rule is a 16-bit SIG UUID: it
 // matches that 16-bit UUID, or its 128-bit expansion on the Bluetooth base
 // (0000xxxx-0000-1000-8000-00805f9b34fb), and nothing else. A longer rule must
@@ -3094,6 +3127,7 @@ static void watchersPeriodicTask(void *pvParameters) {
         if (alert >= CONF_ALERT_MIN) {
             triggerCategoryAlert(alertCat);
             alertsFired++;
+            lastRemindMs[alertCat] = millis();   // first reminder a full interval after the word
             // The buzzer is the entire interface when nothing is connected, and
             // "did it actually beep?" is otherwise unanswerable without
             // standing next to it. ESP_LOGI is compiled out at
@@ -3128,6 +3162,7 @@ static void watchersPeriodicTask(void *pvParameters) {
                             String name; String ssid; uint8_t ch; uint8_t role;
                             int32_t company; int confidence; };
         std::vector<PendingLog> toLog;
+        int remindDue = -1;
 
         // Prune stale targets. This mode used to be the only one that never
         // expired anything, so trackedTargets grew for the whole session.
@@ -3204,7 +3239,17 @@ static void watchersPeriodicTask(void *pvParameters) {
                              heard ? "target heard, clicking" : "target lost, silent");
                 }
             }
+            remindDue = dueReminderLocked(now);
             xSemaphoreGive(watchersMutex);
+        }
+
+        // Played outside the mutex, like the log I/O. Stamped only if it actually
+        // played (a jingle in flight refuses), so a refused chirp retries next tick.
+        if (remindDue >= 0 && triggerReminderChirp((AlertCategory)remindDue)) {
+            lastRemindMs[remindDue] = millis();
+            char line[32];
+            snprintf(line, sizeof(line), "[REMIND] category=%d", remindDue);
+            sendUsbLine(line);   // bench witness: alerts and the log do not move
         }
 
         // Flash, then the optional card, deliberately outside the mutex and off
@@ -3467,6 +3512,7 @@ String getWatchersTargetsJson() {
     doc["bri"] = getBrightness();
     doc["theme"] = getTheme();
     doc["vol"] = getVolume();
+    doc["remind"] = getRemind();
 #if CONFIG_IDF_TARGET_ESP32C5
     doc["band"] = getBand();   // C5 only, ~9 B; the device is the authority
 #endif

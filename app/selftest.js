@@ -425,6 +425,35 @@ if (!/getEggScene\(\) != EGG_OFF/.test(noteAlertBody))
 if (eggFail.length) { console.log('FAIL: easter egg:', eggFail); process.exit(1); }
 console.log('[signalsweep self-test] egg scenes match firmware EggScene, transient: ok');
 
+// Reminder chirp: every silencer is re-checked at chirp time (alerted was set
+// before any later mute/hunt/egg/ignore), and the reminder path never logs,
+// never counts and never goes through noteAlert(). Persisted, device-painted.
+const remFail = [];
+const mwSrc = readFileSync(new URL('../firmware/src/mode_watchers_watch.cpp', import.meta.url), 'utf8');
+const dueBody = (mwSrc.match(/static int dueReminderLocked\([^)]*\) \{[\s\S]*?\n\}/) || [''])[0];
+if (!dueBody) remFail.push('dueReminderLocked() is gone');
+for (const [re, what] of [[/getRemind\(\)/, 'the remind switch'], [/huntMac\.length\(\) == 0/, 'hunt'],
+                          [/getEggScene\(\) == EGG_OFF/, 'the egg'], [/beepMask & \(1 << cat\)/, 'beep_mask'],
+                          [/isIgnoredLocked\(t\.mac\)/, 'the ignore list'], [/t\.alerted/, 'alerted-only']])
+    if (!re.test(dueBody)) remFail.push('reminder not gated by ' + what);
+const remCall = (mwSrc.match(/if \(remindDue >= 0 && triggerReminderChirp[\s\S]*?\n        \}/) || [''])[0];
+if (!remCall) remFail.push('the 1 Hz task no longer plays reminders');
+const remChirp = (hwSrc.match(/bool triggerReminderChirp\([^)]*\) \{[\s\S]*?\n\}/) || [''])[0];
+const NO_LOG = /logPending|alertLogWrite|sdLogWrite|alertsFired|noteAlert\(|pendingAlertConf/;
+if (NO_LOG.test(dueBody + remCall + remChirp)) remFail.push('the reminder path logs, counts or goes through noteAlert()');
+if (/flashActive/.test(remChirp)) remFail.push('the reminder uses flashActive (skips the theme)');
+if (/\b(no)?tone\(/.test(remChirp)) remFail.push('the reminder calls tone()');
+if (!/prefs\.putBool\("remind"/.test(hwSrc) || !/prefs\.getBool\("remind", true\)/.test(hwSrc))
+    remFail.push('remind is not persisted in sweep-bz (default on)');
+if (!/doc\["remind"\] = getRemind\(\)/.test(mwSrc)) remFail.push('remind is not in the push');
+if (!/setRemindUi\(cfg\.remind\)/.test(appSrc) || !/setRemindUi\(data\.remind\)/.test(appSrc))
+    remFail.push('app does not adopt remind from CMD:CFG and the push');
+const toggleRemindBody = (appSrc.match(/function toggleRemind\(\) \{[\s\S]*?\n        \}/) || [''])[0];
+if (/setRemindUi/.test(toggleRemindBody)) remFail.push('the remind switch paints optimistically');
+if (/id="btn-remind"[^>]*type="checkbox"|<input[^>]*id="btn-remind"/.test(htmlSrc)) remFail.push('remind is a checkbox');
+if (remFail.length) { console.log('FAIL: reminder chirp:', remFail); process.exit(1); }
+console.log('[signalsweep self-test] reminder chirp gated, never logged, persisted: ok');
+
 // The cable chirp is a two-sided handshake with no reply to fail loudly on: if
 // either side renames a command the board just goes quiet. Both strings must
 // appear on both sides.
