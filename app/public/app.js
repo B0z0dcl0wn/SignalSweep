@@ -2627,6 +2627,88 @@
             "b4:e3:f9", "f0:82:c0", "e0:0a:f6"
         ];
         const FLOCK_OUI_SET = new Set(FLOCK_OUIS);
+        // ---- Live capture summaries (Site Survey live screen) ----
+        // One line per record. The board's twin is firmware/src/capture_summary.h
+        // (it summarizes card captures, which never reach the phone raw); both
+        // are held to firmware/test/capture_golden.txt by selftest. CAP_KINDS is
+        // indexed by the board's CapKind numbers: never reorder one alone.
+        const CAP_KINDS = ['BEACON', 'PROBE?', 'PROBE<-', 'DATA->AP', 'DATA<-AP', 'QOSNULL', 'AUTH', 'ASSOC',
+                           'DEAUTH', 'DISASSOC', 'ACTION', 'EAPOL', 'CTRL', 'MGMT', 'DATA', 'BLE ADV'];
+        const CAP_MIX = ['beacon', 'probe', 'data', 'mgmt', 'ble'];
+        function capMixBucket(kind) {
+            if (kind === 0) return 0;
+            if (kind === 1 || kind === 2) return 1;
+            if (kind === 3 || kind === 4 || kind === 5 || kind === 11 || kind === 14) return 2;
+            if (kind === 15) return 4;
+            return 3;
+        }
+        function capMac(b, o) {
+            let z = true, out = [];
+            for (let i = 0; i < 6; i++) { if (b[o + i]) z = false; out.push(b[o + i].toString(16).padStart(2, '0')); }
+            return z ? '' : out.join(':');
+        }
+        const capTextDec = new TextDecoder('utf-8', { fatal: false });
+        function capText(b) {
+            return capTextDec.decode(b.subarray(0, 32)).replace(/[\x00-\x1f\x7f]/g, '?');
+        }
+        const CAP_EAPOL_LLC = [0xAA, 0xAA, 0x03, 0x00, 0x00, 0x00, 0x88, 0x8E];
+        // rec: one whole capture record (15-byte header + payload). null = torn.
+        function capSummarize(rec) {
+            if (!rec || rec.length < 15) return null;
+            const capLen = rec[13] | (rec[14] << 8), radio = rec[0], ch = rec[9];
+            if (capLen > 256 || 15 + capLen > rec.length) return null;
+            if (radio === 1) { if (capLen < 7) return null; }
+            else if (radio === 0) { if (ch === 0 || ch > 177 || capLen < 10) return null; }
+            else return null;
+            const p = rec.subarray(15, 15 + capLen), n = capLen;
+            const out = { kind: 0, mac: '', bssid: '', ch, rssi: (rec[10] << 24) >> 24, ssid: '' };
+            if (radio === 1) {
+                out.kind = 15; out.mac = capMac(p, 0);
+                let name = null;
+                for (let i = 7; i + 1 < n;) {
+                    const l = p[i];
+                    if (l === 0 || i + 1 + l > n) break;
+                    const t = p[i + 1];
+                    if (t === 0x09 || (t === 0x08 && !name)) name = p.subarray(i + 2, i + 1 + l);
+                    i += 1 + l;
+                }
+                if (name) out.ssid = capText(name);
+                return out;
+            }
+            const type = (p[0] >> 2) & 3, sub = (p[0] >> 4) & 0xF;
+            if (type === 1) { out.kind = 12; out.mac = capMac(p, 4); return out; }
+            if (n < 24) return null;
+            const toDs = !!(p[1] & 1), fromDs = !!(p[1] & 2);
+            if (type === 2) {
+                if (sub === 4 || sub === 12) out.kind = 5;
+                else {
+                    const body = 24 + ((sub & 8) ? 2 : 0) + ((toDs && fromDs) ? 6 : 0);
+                    const eapol = !(p[1] & 0x40) && n >= body + 8 && CAP_EAPOL_LLC.every((v, j) => p[body + j] === v);
+                    out.kind = eapol ? 11 : (toDs && !fromDs) ? 3 : (fromDs && !toDs) ? 4 : 14;
+                }
+                if (fromDs && !toDs) { out.mac = capMac(p, 4); out.bssid = capMac(p, 10); }
+                else if (toDs && !fromDs) { out.mac = capMac(p, 10); out.bssid = capMac(p, 4); }
+                else { out.mac = capMac(p, 10); out.bssid = capMac(p, 16); }
+                return out;
+            }
+            if (type === 3) { out.kind = 14; out.mac = capMac(p, 10); out.bssid = capMac(p, 16); return out; }
+            out.kind = sub === 8 ? 0 : sub === 4 ? 1 : sub === 5 ? 2 : sub === 11 ? 6 : sub <= 3 ? 7
+                     : sub === 12 ? 8 : sub === 10 ? 9 : (sub === 13 || sub === 14) ? 10 : 13;
+            out.mac = capMac(p, 10); out.bssid = capMac(p, 16);
+            let i = (out.kind === 0 || out.kind === 2) ? 36 : out.kind === 1 ? 24 : n;
+            while (i + 2 <= n) {
+                const l = p[i + 1];
+                if (i + 2 + l > n) break;
+                if (p[i] === 0) {
+                    const b = p.subarray(i + 2, i + 2 + l);
+                    if (b.some(x => x)) out.ssid = capText(b);   // all-zero = hidden
+                    break;
+                }
+                i += 2 + l;
+            }
+            return out;
+        }
+
         function analyzeCaptureText(text) {
             const FLOCK = [0x50, 0x6f, 0x9a, 0x16, 0x03, 0x01, 0x03];
             let wifi = 0, ble = 0, strongest = null, n = 0;
@@ -5329,6 +5411,8 @@
         // Exposed so node can exercise the crypto round-trip and category map
         // without a browser. Guarded because window === global under node.
         if (typeof window !== 'undefined') {
+            // Capture internals for selftest.js (the live-capture checks live there).
+            window.__capT = () => ({ capSummarize, CAP_KINDS, CAP_MIX, capMixBucket });
             window.__signalsweepSelfTest = async function () {
                 const results = {};
                 // Signatures page: effective strength shown for every rule,

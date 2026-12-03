@@ -1282,6 +1282,42 @@ console.log('[signalsweep self-test] attack-gear rules gated by the Attack toggl
     console.log('[signalsweep self-test] no-PIN store guards: ok');
 }
 
+// ---------------------------------------------------------------------------
+// Site Survey live capture (docs/plans/2026-12-02-site-survey-live-capture-*).
+// app.js exposes its capture internals through window.__capT() (selftest only).
+const capFail = [];
+const capT = () => global.__capT();
+const hexBytes = h => Uint8Array.from(h.match(/../g).map(x => parseInt(x, 16)));
+const capGoldenRows = readFileSync(new URL('../firmware/test/capture_golden.txt', import.meta.url), 'utf8')
+    .split(/\r?\n/).filter(l => l && l[0] !== '#').map(l => {
+        const c = l.split(' | ');
+        return { rec: hexBytes(c[0]), kind: c[1].trim(), mac: c[2].trim(), bssid: c[3].trim(),
+                 ch: +c[4], rssi: +c[5], ssid: c.slice(6).join(' | ') };
+    });
+// capGolden: the app summarizer reads every golden record exactly as the board's does.
+if (typeof global.__capT !== 'function') capFail.push('capGolden: window.__capT missing');
+else {
+    const { capSummarize, CAP_KINDS } = capT();
+    capGoldenRows.forEach((r, i) => {
+        const s = capSummarize(r.rec);
+        if (r.kind === 'TORN') { if (s !== null) capFail.push('capGolden row ' + i + ': expected TORN'); return; }
+        if (!s || CAP_KINDS[s.kind] !== r.kind || s.mac !== r.mac || s.bssid !== r.bssid ||
+            s.ch !== r.ch || s.rssi !== r.rssi || s.ssid !== r.ssid)
+            capFail.push('capGolden row ' + i + ' (' + r.kind + '): ' + JSON.stringify(s));
+    });
+    if (capGoldenRows.length !== 17) capFail.push('capGolden: expected 17 rows, got ' + capGoldenRows.length);
+    // capKindsOrder: CAP_KINDS indexes by the firmware's CapKind numbers.
+    const hdrSrc = readFileSync(new URL('../firmware/src/capture_summary.h', import.meta.url), 'utf8');
+    const en = ((hdrSrc.match(/enum CapKind[^{]*\{([\s\S]*?)\}/) || [])[1] || '').split(',').map(x => x.trim()).filter(Boolean);
+    if (en.indexOf('CK_COUNT') !== CAP_KINDS.length || en.indexOf('CK_BLE') !== CAP_KINDS.indexOf('BLE ADV') ||
+        en.indexOf('CK_EAPOL') !== CAP_KINDS.indexOf('EAPOL'))
+        capFail.push('capKindsOrder: CAP_KINDS out of step with enum CapKind');
+    // capTagsOurs: our own tag words, never the "MGMT/BEACON" style.
+    if (CAP_KINDS.some(k => k.indexOf('/') >= 0)) capFail.push('capTagsOurs: a tag contains "/"');
+}
+if (capFail.length) { console.log('FAIL: capture:', capFail); process.exit(1); }
+console.log('[signalsweep self-test] site survey live capture: ok');
+
 const results = await global.__signalsweepSelfTest();
 const failed = Object.entries(results).filter(([, v]) => !v).map(([k]) => k);
 console.log('[signalsweep self-test]', results);
