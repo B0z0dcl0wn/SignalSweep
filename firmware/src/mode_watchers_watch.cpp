@@ -315,8 +315,11 @@ static void ensureSignaturesFileExists() {
         int fileVersion = 0;
         File existing = LittleFS.open(SIG_FILE_PATH, "r");
         if (existing) {
-            JsonDocument probe;
-            if (!deserializeJson(probe, existing)) {
+            // Filtered: only "version" is kept, so the probe never holds a
+            // second copy of the whole rule set (C5 internal heap, see below).
+            JsonDocument filter, probe;
+            filter["version"] = true;
+            if (!deserializeJson(probe, existing, DeserializationOption::Filter(filter))) {
                 fileVersion = probe["version"] | 0;
             }
             existing.close();
@@ -1023,6 +1026,39 @@ static void noteAlertForTarget(WatcherTargetInfo& t, int bestWeight, const Strin
         // alert (user decision 2026-10-14); `log` gates only the flash ring.
         t.logPending = true;
     }
+}
+
+// Reminder chirp: once a device has alerted, a short chirp + glow in its
+// category's colour every REMIND_INTERVAL_MS (15 s) while any alerted device of that
+// category is still heard -- when the chirps stop, you have left its range.
+// One clock per CATEGORY, not per device. Never through noteAlert(): no alert
+// count, no [ALERT] line, no log record (the log is one record per appearance).
+// Every silencer is re-checked here at chirp time, because `alerted` was set
+// before any later mute, hunt, egg or ignore.
+#define REMIND_INTERVAL_MS 15000   // 30 s felt too sparse on the bench (user, 2026-12-03)
+#define REMIND_HEARD_MS    10000
+static uint32_t lastRemindMs[ALERT_GENERIC + 1];
+
+// Called from watchersPeriodicTask() under watchersMutex. Returns the category
+// to chirp, or -1. Categories with nothing alerted-and-heard have their clock
+// restarted, so the first chirp lands a full interval after the alert.
+static int dueReminderLocked(uint32_t now) {
+    uint8_t heard = 0;
+    if (getRemind() && huntMac.length() == 0 && getEggScene() == EGG_OFF) {
+        for (const auto& t : trackedTargets) {
+            if (!t.alerted || now - t.lastSeenMs > REMIND_HEARD_MS) continue;
+            AlertCategory cat = alertCategoryFromName(t.type.c_str());
+            if (!(beepMask & (1 << cat)) || (heard & (1 << cat))) continue;
+            if (isIgnoredLocked(t.mac)) continue;
+            heard |= 1 << cat;
+        }
+    }
+    int due = -1;
+    for (int c = 0; c <= ALERT_GENERIC; c++) {
+        if (!(heard & (1 << c))) lastRemindMs[c] = now;
+        else if (due < 0 && now - lastRemindMs[c] >= REMIND_INTERVAL_MS) due = c;
+    }
+    return due;
 }
 
 // Exact service-UUID match. A 4-hex-digit rule is a 16-bit SIG UUID: it
@@ -3094,6 +3130,7 @@ static void watchersPeriodicTask(void *pvParameters) {
         if (alert >= CONF_ALERT_MIN) {
             triggerCategoryAlert(alertCat);
             alertsFired++;
+            lastRemindMs[alertCat] = millis();   // first reminder a full interval after the word
             // The buzzer is the entire interface when nothing is connected, and
             // "did it actually beep?" is otherwise unanswerable without
             // standing next to it. ESP_LOGI is compiled out at
@@ -3128,6 +3165,7 @@ static void watchersPeriodicTask(void *pvParameters) {
                             String name; String ssid; uint8_t ch; uint8_t role;
                             int32_t company; int confidence; };
         std::vector<PendingLog> toLog;
+        int remindDue = -1;
 
         // Prune stale targets. This mode used to be the only one that never
         // expired anything, so trackedTargets grew for the whole session.
@@ -3204,7 +3242,17 @@ static void watchersPeriodicTask(void *pvParameters) {
                              heard ? "target heard, clicking" : "target lost, silent");
                 }
             }
+            remindDue = dueReminderLocked(now);
             xSemaphoreGive(watchersMutex);
+        }
+
+        // Played outside the mutex, like the log I/O. Stamped only if it actually
+        // played (a jingle in flight refuses), so a refused chirp retries next tick.
+        if (remindDue >= 0 && triggerReminderChirp((AlertCategory)remindDue)) {
+            lastRemindMs[remindDue] = millis();
+            char line[32];
+            snprintf(line, sizeof(line), "[REMIND] category=%d", remindDue);
+            sendUsbLine(line);   // bench witness: alerts and the log do not move
         }
 
         // Flash, then the optional card, deliberately outside the mutex and off
@@ -3226,6 +3274,32 @@ static void watchersPeriodicTask(void *pvParameters) {
     }
     watchersTaskHandle = NULL;
     vTaskDelete(NULL);
+}
+
+// One rule from JSON into the struct, shared by the loader and the push path.
+// False = reject it. A prefix with the locally-administered bit (0x02) set is
+// not a vendor OUI at all -- it is the signature of a *randomized* MAC, so it
+// matches random phones. Rejected however it got here, including a rule set
+// pushed from the app.
+static bool sigFromJson(JsonObjectConst s, WatcherSignature& sig) {
+    sig.name = s["name"] | "";
+    sig.category = s["category"] | "";
+    sig.oui = s["oui"] | "";
+    sig.mfgId = s["mfg_id"] | "";
+    sig.deviceName = s["device_name"] | "";
+    sig.serviceUuid = s["service_uuid"] | "";
+    sig.weight = s["weight"] | 0;
+    if (sig.weight < 0 || sig.weight > 100) sig.weight = 0;   // pushed junk = default
+    sig.ssidPrefix = s["ssid_prefix"] | "";
+    if (sig.oui.length() >= 2) {
+        char h[3] = { sig.oui[0], sig.oui[1], 0 };
+        if (strtol(h, NULL, 16) & 0x02) {
+            ESP_LOGW(TAG, "Rejecting locally-administered OUI rule '%s' (%s)",
+                     sig.name.c_str(), sig.oui.c_str());
+            return false;
+        }
+    }
+    return true;
 }
 
 void loadWatchersSignatures() {
@@ -3260,33 +3334,10 @@ void loadWatchersSignatures() {
         }
 
         int rejected = 0;
-        for (JsonObject s : sigs) {
+        for (JsonObjectConst s : sigs) {
             WatcherSignature sig;
-            sig.name = s["name"] | "";
-            sig.category = s["category"] | "";
-            sig.oui = s["oui"] | "";
-            sig.mfgId = s["mfg_id"] | "";
-            sig.deviceName = s["device_name"] | "";
-            sig.serviceUuid = s["service_uuid"] | "";
-            sig.weight = s["weight"] | 0;
-            if (sig.weight < 0 || sig.weight > 100) sig.weight = 0;   // pushed junk = default
-            sig.ssidPrefix = s["ssid_prefix"] | "";
-
-            // A prefix with the locally-administered bit (0x02) set is not a
-            // vendor OUI at all — it is the signature of a *randomized* MAC, so
-            // it matches random phones. Reject it however it got here, including
-            // via a rule set pushed from the app.
-            if (sig.oui.length() >= 2) {
-                char h[3] = { sig.oui[0], sig.oui[1], 0 };
-                long firstOctet = strtol(h, NULL, 16);
-                if (firstOctet & 0x02) {
-                    ESP_LOGW(TAG, "Rejecting locally-administered OUI rule '%s' (%s)",
-                             sig.name.c_str(), sig.oui.c_str());
-                    rejected++;
-                    continue;
-                }
-            }
-            loadedSignatures.push_back(sig);
+            if (sigFromJson(s, sig)) loadedSignatures.push_back(sig);
+            else rejected++;
         }
         if (rejected > 0) ESP_LOGW(TAG, "Rejected %d locally-administered OUI rule(s).", rejected);
         xSemaphoreGive(watchersMutex);
@@ -3467,6 +3518,7 @@ String getWatchersTargetsJson() {
     doc["bri"] = getBrightness();
     doc["theme"] = getTheme();
     doc["vol"] = getVolume();
+    doc["remind"] = getRemind();
 #if CONFIG_IDF_TARGET_ESP32C5
     doc["band"] = getBand();   // C5 only, ~9 B; the device is the authority
 #endif
@@ -3675,26 +3727,16 @@ void resetWatchersSignaturesToDefaults() {
     ESP_LOGI(TAG, "Signature rules reset to built-in defaults.");
 }
 
-bool updateWatchersSignaturesJson(const String& jsonContent) {
+// Takes the array the router already parsed, never the raw text: parsing it
+// again here, building a second whole-set document to write, and then
+// re-reading the file to reload held the ~16 KB rule set four times over, and
+// on the C5 (no PSRAM) that aborted in lock_init_generic with ~58 KB internal
+// heap free (2026-12-03, filter off, ~70 targets). Now the file is streamed
+// one rule at a time and the in-memory set is built from the same normalized
+// rule, then swapped in -- the file and the loaded rules cannot disagree.
+bool updateWatchersSignaturesJson(JsonArrayConst sigs) {
     if (watchersMutex == NULL) {
         watchersMutex = xSemaphoreCreateMutex();
-    }
-
-    JsonDocument doc;
-    DeserializationError error = deserializeJson(doc, jsonContent);
-    if (error) {
-        ESP_LOGE(TAG, "Failed to parse signature JSON input: %s", error.c_str());
-        return false;
-    }
-
-    JsonArray sigs;
-    if (doc["signatures"].is<JsonArray>()) {
-        sigs = doc["signatures"].as<JsonArray>();
-    } else if (doc.is<JsonArray>()) {
-        sigs = doc.as<JsonArray>();
-    } else {
-        ESP_LOGE(TAG, "Invalid signatures format: missing 'signatures' array");
-        return false;
     }
 
     if (!LittleFS.exists("/data")) {
@@ -3707,19 +3749,20 @@ bool updateWatchersSignaturesJson(const String& jsonContent) {
         return false;
     }
 
-    JsonDocument outDoc;
     // Stamp the current schema version. Without it ensureSignaturesFileExists()
-    // — which loadWatchersSignatures() calls below — reads version 0, decides
-    // the file predates the current defaults, and deletes it. That silently
-    // threw away every pushed rule set and made this command a no-op.
-    // A rule set pushed by a client running today's protocol is current by
-    // definition; it will still be regenerated if SIG_SCHEMA_VERSION is bumped
-    // later, which is the intended trade (stale poisoned defaults are worse).
-    outDoc["version"] = SIG_SCHEMA_VERSION;
-    JsonArray outSigs = outDoc["signatures"].to<JsonArray>();
+    // reads version 0, decides the file predates the current defaults, and
+    // deletes it -- which silently threw away every pushed rule set. A rule set
+    // pushed by a client running today's protocol is current by definition; it
+    // is still regenerated if SIG_SCHEMA_VERSION is bumped later, which is the
+    // intended trade (stale poisoned defaults are worse).
+    file.printf("{\"version\":%d,\"signatures\":[", SIG_SCHEMA_VERSION);
 
-    for (JsonObject s : sigs) {
-        JsonObject ns = outSigs.add<JsonObject>();
+    std::vector<WatcherSignature> fresh;
+    fresh.reserve(sigs.size());
+    int rejected = 0;
+    bool first = true;
+    for (JsonObjectConst s : sigs) {
+        JsonDocument ns;   // one rule at a time
         ns["name"] = s["name"] | "Unnamed Rule";
         ns["category"] = s["category"] | "Surveillance";
         // Matchers too, like the defaults: a missing one reads as empty.
@@ -3727,19 +3770,31 @@ bool updateWatchersSignaturesJson(const String& jsonContent) {
             const char* v = s[k] | "";
             if (v[0]) ns[k] = v;
         }
-        // Both optional; written only when set so the file stays readable.
+        // Both optional; written only when set so the file stays small.
         if (s["weight"].is<int>() && s["weight"].as<int>() > 0) ns["weight"] = s["weight"].as<int>();
         if (s["ssid_prefix"].is<const char*>() && strlen(s["ssid_prefix"].as<const char*>()) > 0)
             ns["ssid_prefix"] = s["ssid_prefix"].as<const char*>();
+
+        if (!first) file.print(',');
+        first = false;
+        serializeJson(ns, file);   // the file keeps every rule, as pushed
+
+        WatcherSignature sig;
+        if (sigFromJson(ns.as<JsonObjectConst>(), sig)) fresh.push_back(sig);
+        else rejected++;
     }
-
-    serializeJsonPretty(outDoc, file);
+    file.print("]}");
     file.close();
+    if (rejected > 0) ESP_LOGW(TAG, "Rejected %d locally-administered OUI rule(s).", rejected);
 
-    ESP_LOGI(TAG, "Signatures updated successfully in %s", SIG_FILE_PATH);
-
-    // Reload in memory dynamically
-    loadWatchersSignatures();
-
+    // Swap under the lock, free the old set after releasing it (no file I/O
+    // or freeing held against the BLE callback, which takes this mutex).
+    if (xSemaphoreTake(watchersMutex, pdMS_TO_TICKS(500)) != pdTRUE) {
+        ESP_LOGE(TAG, "Signatures written but not applied (lock timeout); they load at next boot");
+        return false;
+    }
+    loadedSignatures.swap(fresh);
+    xSemaphoreGive(watchersMutex);
+    ESP_LOGI(TAG, "Signatures updated: %d rules in memory", (int)loadedSignatures.size());
     return true;
 }

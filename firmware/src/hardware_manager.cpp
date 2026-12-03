@@ -148,6 +148,19 @@ static const uint16_t ANIM_MS[] = {1600, 900, 1380, 1300, 900, 1200};
 static int8_t animCat = -1;  // -1 = none
 static uint32_t animStart = 0;
 
+// Reminder chirp: one short note + a brief dim glow in the category's colour,
+// every ~15 s while an alerted device of that category is still heard (the
+// detector decides when; this only plays it). Operator switch, default on,
+// persisted (sweep-bz/remind). Volatile, read lock-free: CMD:CFG reads it on
+// the NimBLE host task (the buzzerEnabled rule).
+static volatile bool remindOn = true;
+#define REMIND_GLOW_MS 400
+static int8_t remindCat = -1;   // -1 = none
+static uint32_t remindStart = 0;
+static const uint16_t REMIND_FREQ[] = {1200, 900, 1800, 2000, 800};   // by AlertCategory
+static const uint8_t REMIND_RGB[][3] = {{255, 0, 0}, {255, 70, 0}, {0, 60, 255},
+                                        {255, 0, 200}, {255, 165, 0}};
+
 static uint32_t dim(uint32_t c, float k) {
     if (k <= 0) return 0;
     if (k > 1) k = 1;
@@ -551,6 +564,13 @@ static void HardwareManagerTask(void *pvParameters) {
             } else if (animCat >= 0 && now - animStart < ANIM_MS[animCat]) {
                 drawAnimation(animCat, now - animStart);
                 drawn = true;
+            } else if (remindCat >= 0 && now - remindStart < REMIND_GLOW_MS) {
+                // Plain colour only: applyTheme() and the LED-mode block below
+                // recolour / reduce the finished frame like any alert.
+                const uint8_t *c = REMIND_RGB[remindCat];
+                strip.fill(dim(strip.Color(c[0], c[1], c[2]),
+                               0.6f * (1 - (now - remindStart) / (float)REMIND_GLOW_MS)));
+                drawn = true;
             } else if (geigerLocked) {
                 animCat = -1;
                 drawHuntMeter(geigerRssi);
@@ -708,6 +728,7 @@ void hardwareInit() {
         themeId = th > THEME_PARTY ? THEME_CLASSIC : th;
         uint8_t v = prefs.getUChar("vol", VOL_HIGH);
         buzzerVol = v > VOL_HIGH ? VOL_HIGH : v;
+        remindOn = prefs.getBool("remind", true);
         prefs.end();
     } else {
         buzzerEnabled = true;
@@ -939,6 +960,41 @@ void setVolume(uint8_t vol) {
 
 uint8_t getVolume() {
     return buzzerVol;
+}
+
+void setRemind(bool on) {
+    remindOn = on;
+    // Outside hwMutex, for the same reason as setLedMode(): NVS is slow.
+    Preferences prefs;
+    if (prefs.begin(BUZZER_NVS_NS, false)) {
+        prefs.putBool("remind", on);
+        prefs.end();
+    } else {
+        ESP_LOGW(TAG, "Could not open %s — reminder chirp will not survive a reboot", BUZZER_NVS_NS);
+    }
+}
+
+bool getRemind() {
+    return remindOn;
+}
+
+// Never through flashActive: flash frames skip applyTheme(), and a reminder
+// must look like the category's alert under every theme and LED mode.
+bool triggerReminderChirp(AlertCategory cat) {
+    if (hwMutex == NULL || (unsigned)cat > ALERT_GENERIC) return false;
+    if (xSemaphoreTake(hwMutex, pdMS_TO_TICKS(10)) != pdTRUE) return false;
+    bool ok = !jinglePlaying && !alarmActive;
+    if (ok) {
+        jingleIndex = 0;
+        noteStartTime = 0;
+        activeJingle[0] = {REMIND_FREQ[cat], 120};   // 50 ms was easy to miss (bench 2026-12-03)
+        jingleLength = 1;
+        jinglePlaying = true;   // the player honours the mute and theme pitch
+        remindCat = cat;
+        remindStart = millis();
+    }
+    xSemaphoreGive(hwMutex);
+    return ok;
 }
 
 // Deliberately unlike setLedMode()/setTheme(): no Preferences write, no mutex,

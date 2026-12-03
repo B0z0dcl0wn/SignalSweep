@@ -3436,6 +3436,7 @@
             setBriUi(cfg.bri);
             setThemeUi(cfg.theme);
             setVolUi(cfg.vol);
+            setRemindUi(cfg.remind);
             setBandUi(cfg.band);
             // Absent means "unknown" (the board couldn't lock its list in
             // time), never "empty" -- keep the last list the app had.
@@ -3639,6 +3640,26 @@
             attackPendingUntil = Date.now() + ATTACK_PENDING_MS;
             setAttackUi(want);
             sendCommand({ attack: want });
+        }
+
+        // Reminder chirp. The device is the authority and persists it; the
+        // switch paints ONLY from cfg/push frames (the firmware answers the
+        // command with a fresh CMD:CFG), never on tap.
+        let deviceRemind = null;
+        function setRemindUi(on) {
+            if (typeof on !== 'boolean') return;   // older firmware: row stays hidden
+            deviceRemind = on;
+            const row = document.getElementById('remind-row');
+            if (row) row.hidden = false;
+            const b = document.getElementById('btn-remind');
+            if (!b) return;
+            b.textContent = on ? 'On' : 'Off';
+            b.classList.toggle('on', on);
+            b.classList.toggle('off', !on);
+        }
+        function toggleRemind() {
+            if (deviceRemind === null) return;
+            sendCommand({ remind: !deviceRemind });
         }
 
         // ===================== Alert log =====================
@@ -4142,6 +4163,7 @@
             if (typeof data.bri === 'number') setBriUi(data.bri);
             if (typeof data.theme === 'number') setThemeUi(data.theme);
             if (typeof data.vol === 'number') setVolUi(data.vol);
+            if (typeof data.remind === 'boolean') setRemindUi(data.remind);
             if (typeof data.band === 'number') setBandUi(data.band);
             const devAll = !!data.scan_all;
             if (devAll !== foxhuntMode && Date.now() > filterPendingUntil) {
