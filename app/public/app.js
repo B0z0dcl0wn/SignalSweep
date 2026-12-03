@@ -422,8 +422,9 @@
             const lab = labelOf(m);
             const wifi = m.protocol === 'WiFi';
             if (/\s/.test(m.mac)) { openFinder(); return; }   // a summary row (Tag flood) has no device to pick
-            capSetTarget({ mac: String(m.mac).toLowerCase(), ch: wifi && m.ch ? m.ch : 0,
-                           label: (lab && lab.name) || m.name || m.ssid || m.mac });
+            const ch = wifi && capLockChannels(bandId).indexOf(m.ch) >= 0 ? m.ch : 0;   // never a channel the board can't lock
+            capSetTarget({ mac: String(m.mac).toLowerCase(), ch: ch,
+                           label: (lab && lab.name) || m.name || m.ssid || '' });
             openFinder();
         }
         document.addEventListener('click', (e) => {
@@ -1761,6 +1762,13 @@
                    p(d.getHours()) + p(d.getMinutes()) + p(d.getSeconds());
         }
 
+        // REC chip: elapsed since this page saw the board's started ack; a
+        // capture adopted mid-run (no ack seen) shows what the board has left.
+        let capStartedAt = null;
+        function capClock(startedAt, remain) {
+            const mmss = t => Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0');
+            return startedAt ? mmss(Math.max(0, Math.floor((Date.now() - startedAt) / 1000))) : mmss(remain || 0) + ' left';
+        }
         // What to capture: a device picked from Sweep (long-press -> Capture)
         // and/or a channel from the Lock sheet. Applied when the board says the
         // capture started (a lock needs a running capture). Memory only.
@@ -1849,9 +1857,7 @@
             // Never disable Start: a disabled button swallows the tap, and then
             // nothing says why. startCapture() explains instead.
             if (capturing) {
-                const up = Math.max(0, capReqSecs - (capStat.remain || capReqSecs));   // elapsed, not remaining
-                const m = Math.floor(up / 60), s = up % 60;
-                document.getElementById('cap-remain').textContent = m + ':' + String(s).padStart(2, '0');
+                document.getElementById('cap-remain').textContent = capClock(capStartedAt, capStat.remain);
                 capPaintLive(true);
             }
         }
@@ -2011,7 +2017,7 @@
         function capOnFrame(cap) {
             if (cap.file && !cap.done && !cap.error && !('started' in cap)) {
                 if (!capturing) {
-                    capturing = true; capToSd = true; capSdFile = cap.file;
+                    capturing = true; capToSd = true; capSdFile = cap.file; capStartedAt = null;
                     capStat = { wifi: 0, ble: 0, drops: 0, remain: cap.remain || 0 };
                 }
                 if (!liveCap || liveCap.file !== cap.file) liveCapReset(cap.file, true);
@@ -2063,7 +2069,8 @@
                     ? 'The board stopped answering mid-capture. What reached the card is kept.'
                     : 'The board stopped answering mid-capture. The partial capture was kept.', false);
             }, CAP_STALL_MS);
-            if ('started' in cap) { if (cap.file) { capSdFile = cap.file; if (liveCap) liveCap.file = cap.file; } capApplyTarget(); return; }
+            if ('started' in cap) { capStartedAt = Date.now(); if (cap.file) { capSdFile = cap.file; if (liveCap) liveCap.file = cap.file; } capApplyTarget(); return; }
+            if (capTarget) capApplyTarget();   // the started notification was lost: apply on the first counter frame
             if (liveCap) {
                 liveCap.lock = cap.lock || 0;
                 liveCap.drops = cap.drops || 0;
@@ -2850,6 +2857,7 @@
         let capLinkLost = false;   // card capture whose link dropped (see onDeviceDisconnected)
         let capTickerTimer = null, capTableTimer = null;
         function liveCapReset(file, sampled) {
+            capHoldAt = 0;
             liveCap = { file: file || null, sampled: !!sampled, pkts: 0, bytes: 0, mix: [0, 0, 0, 0, 0],
                         drops: 0, lock: 0, focus: '', aps: new Map(), clients: new Map(), ble: new Map(),
                         ticker: [], rate: [], torn: 0, paints: 0 };
@@ -2954,10 +2962,14 @@
         }
         // A finger is down on the live screen: hold table repaints, or the row
         // or tab it pressed is replaced before the click lands.
-        let capHold = false;
+        // A long-press fires contextmenu and no click, so the hold also ends
+        // shortly after pointerup and can never outlive CAP_HOLD_MAX_MS.
+        const CAP_HOLD_MAX_MS = 1500;
+        let capHoldAt = 0;
         function capPaintLive(tables) {
             if (!liveCap) return;
-            if (capHold) { capSchedulePaint(); return; }
+            if (capHoldAt && Date.now() - capHoldAt < CAP_HOLD_MAX_MS) { capSchedulePaint(); return; }
+            capHoldAt = 0;
             liveCap.paints++;
             const L = liveCap, $ = id => document.getElementById(id);
             const tk = $('cap-ticker');
@@ -3004,7 +3016,7 @@
             let lpTimer = null, lpFired = false, lpX = 0, lpY = 0;
             const inLive = e => e.target && e.target.closest && e.target.closest('#cap-running');
             document.addEventListener('pointerdown', e => {
-                capHold = !!inLive(e);
+                capHoldAt = inLive(e) ? Date.now() : 0;
                 const tr = inLive(e) && e.target.closest('.tk[data-ch]');
                 lpFired = false;
                 if (!tr) return;
@@ -3012,12 +3024,13 @@
                 lpTimer = setTimeout(() => { lpFired = true; lpTimer = null; capLockRow(tr); }, 500);
             });
             const cancel = () => { clearTimeout(lpTimer); lpTimer = null; };
-            document.addEventListener('pointerup', cancel);
-            document.addEventListener('pointercancel', () => { cancel(); capHold = false; });
+            // The click (if any) lands before this timer, still under the hold.
+            document.addEventListener('pointerup', () => { cancel(); setTimeout(() => { capHoldAt = 0; }, 300); });
+            document.addEventListener('pointercancel', () => { cancel(); capHoldAt = 0; });
             document.addEventListener('pointermove', e => { if (lpTimer && Math.hypot(e.clientX - lpX, e.clientY - lpY) > 10) cancel(); });
             document.addEventListener('contextmenu', e => { if (inLive(e) && e.target.closest('.tk[data-mac]')) e.preventDefault(); });
             document.addEventListener('click', e => {
-                capHold = false;
+                capHoldAt = 0;
                 if (!inLive(e)) return;
                 if (lpFired) { lpFired = false; return; }   // the long-press already acted
                 const c = e.target.closest('[data-capclear]');
@@ -5626,6 +5639,8 @@
         // about recording" set), because a flapping BLE link would otherwise
         // re-prompt for consent on every reconnect.
         function clearLiveState() {
+            const ras = document.getElementById('row-act-modal');
+            if (ras) ras.classList.remove('active');   // its row is gone with liveMatches
             lockCh = 0; paintLock();
             // A readback in flight will never complete once the link is gone --
             // fail it now rather than leave the promise hanging and lock out the
@@ -5731,7 +5746,7 @@
         if (typeof window !== 'undefined') {
             // Capture internals for selftest.js (the live-capture checks live there).
             window.__signalsweepDisconnect = why => onDeviceDisconnected(why);
-            window.__capT = () => ({ setSend: f => { const o = sendCommand; sendCommand = f; return o; }, capLockChannels, capSetTarget, capTarget: () => capTarget, capHold: v => { capHold = v; }, capAckArmed: () => capAckTimer !== null,
+            window.__capT = () => ({ capClock, capHold: v => { capHoldAt = v === true ? Date.now() : (typeof v === 'number' ? v : 0); }, setSend: f => { const o = sendCommand; sendCommand = f; return o; }, capLockChannels, capSetTarget, capTarget: () => capTarget, capAckArmed: () => capAckTimer !== null,
                                      capClearAck: () => { clearTimeout(capAckTimer); capAckTimer = null; }, capOnFrame, capArmResume, capturing: () => capturing, capSdFile: () => capSdFile,
                                      capLinkLost: () => capLinkLost, setLinkLost: v => { capLinkLost = v; },
                                      setCap: (c, sd) => { capturing = c; capToSd = sd; if (!c) liveCap = null; },

@@ -203,7 +203,7 @@
         .tabbar {
             position: fixed; left: 0; right: 0; bottom: 0; z-index: 900;
             /* The bar spans the window so it is always thumb-reachable, but its
-               three targets line up with the content column rather than being
+               four targets line up with the content column rather than being
                flung to the corners of a desktop monitor. */
             display: grid; grid-template-columns: repeat(4, 1fr);
             max-width: 1100px; margin: 0 auto;
@@ -531,10 +531,7 @@
         /* Primary / selected is cyan. Green (--ss-live) means live or success only. */
         .ctrl-btn.on { border-color:var(--ss-cyan); color:var(--ss-cyan);
             background:rgba(0, 242, 254, 0.08); }
-        /* ctrl-btn's min-width:130px makes three-in-a-row overflow the modal
-           (that is why "10 min" ran off screen); let the duration buttons shrink
-           to an equal third instead. */
-                .scope-row { display:flex; align-items:center; justify-content:space-between;
+        .scope-row { display:flex; align-items:center; justify-content:space-between;
             background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.07);
             border-radius:10px; padding:0.75rem 0.9rem; margin-bottom:0.6rem; }
         .scope-title { font-size:1rem; font-weight:700; color:var(--text-main); }

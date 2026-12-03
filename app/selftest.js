@@ -1551,6 +1551,42 @@ else {
     T.capPaintLive(false);
     if (T.liveCap().paints !== before + 1) capFail.push('capHoldUnderFinger: the feed moved under a finger');
     T.capHold(false);
+    // capHoldExpires (review 2): a long-press fires contextmenu and no click, so
+    // a hold must never outlive ~1.5 s, and a new capture starts unheld.
+    T.capHold(Date.now() - 2000);
+    const p0 = T.liveCap().paints;
+    T.capPaintLive(true);
+    if (T.liveCap().paints !== p0 + 1) capFail.push('capHoldExpires: a 2 s old hold still froze the screen');
+    T.capHold(true);
+    T.liveCapReset(null, false);
+    T.capPaintLive(true);
+    if (T.liveCap().paints !== 1) capFail.push('capHoldExpires: a new capture started held');
+    T.capHold(false);
+    if (!/pointerup[\s\S]{0,120}capHoldAt = 0/.test(appSrc)) capFail.push('capHoldExpires: pointerup never releases the hold');
+    // capElapsedFromStart (review 2): elapsed counts from the started ack, not
+    // from an assumed 3600 s request; an adopted capture shows remaining time.
+    if (typeof T.capClock !== 'function') capFail.push('capElapsedFromStart: capClock not exposed');
+    else {
+        if (T.capClock(Date.now() - 65000, 3500) !== '1:05') capFail.push('capElapsedFromStart: started 65 s ago -> ' + T.capClock(Date.now() - 65000, 3500));
+        if (T.capClock(null, 240) !== '4:00 left') capFail.push('capElapsedFromStart: adopted -> ' + T.capClock(null, 240));
+    }
+    // capTargetWithoutStarted (review 2): a dropped `started` notification must
+    // not lose the target; the first counter frame applies it.
+    {
+        const sent = [];
+        const realSend = T.setSend(c => sent.push(c.raw || JSON.stringify(c)));
+        T.setCap(false, false);
+        T.capSetTarget({ mac: 'a4:2b:b0:11:9c:01', ch: 6, label: 'HomeNet' });
+        T.liveCapReset(null, true);
+        T.setCap(true, true);
+        T.capOnFrame({ wifi: 5, ble: 1, remain: 3590, drops: 0, lock: 0, file: 'CAP00002.SSC', bytes: 10, k: [1, 0, 0, 0, 0], s: [] });
+        if (sent.indexOf('CMD:CAP:CH:6') < 0 || T.capTarget()) capFail.push('capTargetWithoutStarted: ' + sent);
+        T.capClearAck(); T.setCap(false, false); T.setSend(realSend);
+    }
+    // capTargetLabel (review 2): a nameless row does not print its MAC twice.
+    if (!/label: \(lab && lab\.name\) \|\| m\.name \|\| m\.ssid \|\| ''/.test(appSrc)) capFail.push('capTargetLabel: label falls back to the MAC');
+    // capRowSheetClosesOnDisconnect (review 2).
+    if (!/row-act-modal/.test(appSrc.slice(appSrc.indexOf('function clearLiveState('), appSrc.indexOf('function clearLiveState(') + 1500))) capFail.push('capRowSheetClosesOnDisconnect');
     // capLockKeepsWatchdog: a lock reply leaves the stall alarm armed.
     T.setCap(true, false);
     T.liveCapReset(null, false);
