@@ -1466,20 +1466,17 @@
             }
         }
 
-        // Saved pins are drawn only when the store is already unlocked in this
-        // session. Opening the map must never prompt for the PIN -- the PIN
-        // gates viewing and export, and nothing else.
+        // Saved pins overlay the live map.
         // Redrawn only when the pins change: renderMap runs every 1.5 s, and
         // clearing the layer each time closed a pin's popup before it could be read.
         // ponytail: JSON of the whole list per repaint; fine for tens of pins.
         let pinsDrawn = '';
         function renderMapPins() {
             if (!pinLayer || !window.L) return;
-            const drawn = pinKey ? JSON.stringify(pinsCache) : '';
+            const drawn = JSON.stringify(pinsCache);
             if (drawn === pinsDrawn) return;
             pinsDrawn = drawn;
             pinLayer.clearLayers();
-            if (!pinKey) return;
             for (const pin of pinsCache) {
                 if (pin.lat == null || pin.lng == null) continue;
                 const cat = categoryOf(pin.category || pin.rule);
@@ -1938,18 +1935,22 @@
         }
 
         // =====================================================================
-        //  Opt-in, consented, encrypted location pins (evidence you choose).
+        //  Opt-in, consented location pins (evidence you choose).
         // =====================================================================
         // Default OFF. When ON and a known device is detected, we ask once per
         // device whether to drop a pin. A yes captures ONE location fix (never a
-        // continuous track) and stores it as ciphertext behind a PIN.
-        const RECORD_PREF_KEY = 'recordEnabled';
-        const PIN_STORE_KEY   = 'pinStoreV1';
+        // continuous track). Pins, finds and device labels live in the app's
+        // private storage, guarded by the phone's lock screen (2026-12-02: the
+        // old 4-digit PIN fell to one GPU in seconds once the blob was off the
+        // phone, so it was a prompt, not protection). Backup is off in the
+        // manifest so this never rides a cloud backup.
+        const RECORD_PREF_KEY  = 'recordEnabled';
+        const STORE_KEY        = 'pinStoreV3';
+        const LEGACY_STORE_KEY = 'pinStoreV1';   // the old AES blob; read only by migrateLegacyStore
         let recordEnabled = false;
-        let pinKey = null;            // CryptoKey, set once unlocked this session
-        let pinSalt = null;            // Uint8Array, persisted with the store
-        let pinsCache = [];            // decrypted pins, in memory only while unlocked
-        let findsCache = [];           // decrypted investigation "finds" (Finder page)
+        let pinsCache = [];            // location pins
+        let findsCache = [];           // investigation "finds" (Survey tab)
+        let labelsCache = {};          // upper-case MAC -> {name, icon}
         const handledMacs = new Set(); // asked-or-recorded this session (no re-prompt)
         let consentQueue = [];         // pending {match}
 
@@ -1963,6 +1964,24 @@
         }
         function unb64(s) { return Uint8Array.from(atob(s), c => c.charCodeAt(0)); }
 
+        function loadStore() {
+            let obj = null;
+            try { obj = JSON.parse(localStorage.getItem(STORE_KEY) || 'null'); } catch (e) {}
+            pinsCache = (obj && obj.pins) || [];
+            findsCache = (obj && obj.finds) || [];
+            labelsCache = (obj && obj.labels) || {};
+        }
+        // Name kept from the PIN days: every caller already says savePins().
+        async function savePins() {
+            const body = JSON.stringify({ v: 3, pins: pinsCache, finds: findsCache, labels: labelsCache });
+            try { localStorage.setItem(STORE_KEY, body); }
+            catch (e) { showToast('Could not save', '✕'); }
+        }
+
+        // ---- One-shot convert from the old PIN store ------------------------
+        function legacyStoreExists() {
+            try { return !!localStorage.getItem(LEGACY_STORE_KEY); } catch (e) { return false; }
+        }
         async function deriveKey(pin, saltBytes) {
             const enc = new TextEncoder();
             const base = await crypto.subtle.importKey('raw', enc.encode(pin), 'PBKDF2', false, ['deriveKey']);
@@ -1970,51 +1989,44 @@
                 { name: 'PBKDF2', salt: saltBytes, iterations: 150000, hash: 'SHA-256' },
                 base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
         }
-
-        function pinStoreExists() {
-            try { return !!localStorage.getItem(PIN_STORE_KEY); } catch (e) { return false; }
-        }
-
-        // Persists the whole encrypted store. v2 holds BOTH the simple location
-        // pins and the richer investigation "finds" (signature + photo + capture)
-        // in one AES-GCM blob under one PIN. (Name kept: it saves the store.)
-        async function savePins() {
-            if (!pinKey || !pinSalt) return;
-            const iv = crypto.getRandomValues(new Uint8Array(12));
-            const enc = new TextEncoder();
-            const body = JSON.stringify({ pins: pinsCache, finds: findsCache });
-            const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, pinKey, enc.encode(body));
-            const payload = { v: 2, salt: b64(pinSalt), iv: b64(iv), ct: b64(ct) };
-            try { localStorage.setItem(PIN_STORE_KEY, JSON.stringify(payload)); }
-            catch (e) { showToast('Could not save', '✕'); }
-        }
-
-        // Create a brand-new store with this PIN (first time recording).
-        async function createPinStore(pin) {
-            pinSalt = crypto.getRandomValues(new Uint8Array(16));
-            pinKey = await deriveKey(pin, pinSalt);
-            pinsCache = [];
-            findsCache = [];
-            await savePins();
-        }
-
-        // Unlock an existing store. Throws if the PIN is wrong (GCM auth fails).
-        async function unlockPins(pin) {
-            const raw = JSON.parse(localStorage.getItem(PIN_STORE_KEY));
-            const salt = unb64(raw.salt), iv = unb64(raw.iv), ct = unb64(raw.ct);
-            const key = await deriveKey(pin, salt);
-            const dec = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, ct); // throws on bad PIN
+        // Throws on a wrong PIN before touching anything. Merges into what is
+        // already saved (pins made after the upgrade, before converting), moves
+        // each photo out of shared Documents into private storage, and only then
+        // drops the old blob.
+        async function migrateLegacyStore(pin) {
+            const raw = JSON.parse(localStorage.getItem(LEGACY_STORE_KEY));
+            const key = await deriveKey(pin, unb64(raw.salt));
+            const dec = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(raw.iv) }, key, unb64(raw.ct));
             const obj = JSON.parse(new TextDecoder().decode(dec));
-            // v1 stored a bare pins array; v2 stores {pins, finds}. Migrate.
-            if (Array.isArray(obj)) { pinsCache = obj; findsCache = []; }
-            else { pinsCache = obj.pins || []; findsCache = obj.finds || []; }
-            pinKey = key; pinSalt = salt;
+            const pins = Array.isArray(obj) ? obj : (obj.pins || []);   // v1 was a bare array
+            const finds = Array.isArray(obj) ? [] : (obj.finds || []);
+            for (const f of finds) {
+                if (!f.photo || !/\.enc$/.test(f.photo) || !capNativeFs()) continue;
+                try {
+                    const r = await window.CapFilesystem.readFile({ path: f.photo, directory: window.CapDirectory.Documents });
+                    const buf = unb64(r.data);
+                    const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: buf.slice(0, 12) }, key, buf.slice(12));
+                    const name = 'photos/' + f.photo.replace(/^.*\//, '').replace(/\.enc$/, '.jpg');
+                    await window.CapFilesystem.writeFile({ path: name, data: b64(new Uint8Array(pt)), directory: window.CapDirectory.Data, recursive: true });
+                    try { await window.CapFilesystem.deleteFile({ path: f.photo, directory: window.CapDirectory.Documents }); } catch (e) {}
+                    f.photo = name;
+                } catch (e) { f.photo = null; }   // ponytail: an unreadable photo is dropped, the find is kept
+            }
+            pinsCache = pinsCache.concat(pins);
+            findsCache = findsCache.concat(finds);
+            await savePins();
+            try { localStorage.removeItem(LEGACY_STORE_KEY); } catch (e) {}
+            return pins.length + finds.length;
         }
 
         function wipePins() {
-            try { localStorage.removeItem(PIN_STORE_KEY); } catch (e) {}
-            pinKey = null; pinSalt = null; pinsCache = []; findsCache = [];
+            if (capNativeFs()) findsCache.forEach(f => {
+                if (f.photo) window.CapFilesystem.deleteFile({ path: f.photo, directory: window.CapDirectory.Data }).catch(() => {});
+            });
+            try { localStorage.removeItem(STORE_KEY); localStorage.removeItem(LEGACY_STORE_KEY); } catch (e) {}
+            pinsCache = []; findsCache = []; labelsCache = {};
         }
+        loadStore();
 
         // ---- Location status ------------------------------------------------
         // A fix vaguer than this is worse than no fix: a pin is evidence of
@@ -2226,8 +2238,8 @@
 
         async function autoPin(m) {
             const fix = await m.fixP;
-            if (fix && fix.acc <= FIX_ACCURACY_MAX_M && pinKey) { await writePin(m, fix, true); return; }
-            // No fix, a vague one, or the store locked since: ask instead.
+            if (fix && fix.acc <= FIX_ACCURACY_MAX_M) { await writePin(m, fix, true); return; }
+            // No fix or a vague one: ask instead.
             consentQueue.push(m);
             if (consentQueue.length === 1) showNextConsent();
         }
@@ -2264,7 +2276,7 @@
             handledMacs.add(match.mac);
             // A copy: the fix must not ride the live row (liveMatches).
             const m = Object.assign({}, match, { fixP: sightingFix() });
-            if (pinAuto.has(categoryOf(match.type || match.rule).key) && pinKey) { autoPin(m); return; }
+            if (pinAuto.has(categoryOf(match.type || match.rule).key)) { autoPin(m); return; }
             consentQueue.push(m);
             if (consentQueue.length === 1) showNextConsent();
         }
@@ -2378,19 +2390,13 @@
                     if (consentQueue.length) setTimeout(showNextConsent, 300);
                     return;
                 }
-                // Ensure the store is unlocked / created before writing.
-                if (!pinKey) {
-                    pendingPinAction = async () => { await writePin(m, fix); };
-                    openPinGate(pinStoreExists() ? 'unlock' : 'create');
-                } else {
-                    await writePin(m, fix);
-                }
+                await writePin(m, fix);
             } catch (e) {
                 showToast('No GPS fix — pin not saved', '✕');
             }
             consentQueue.shift();
             // Same-kind devices queued behind a "Yes, always" go now.
-            while (consentQueue.length && pinKey &&
+            while (consentQueue.length &&
                    pinAuto.has(categoryOf(consentQueue[0].type || consentQueue[0].rule).key)) {
                 autoPin(consentQueue.shift());
             }
@@ -2408,62 +2414,48 @@
             showToast((auto ? 'Auto-pinned ' + cat.label + ' (' : 'Pin saved (') + pinsCache.length + ' total)', 'pin');
         }
 
-        // ---- PIN gate modal ----
-        let pendingPinAction = null;   // run after a successful unlock/create
-        let pinGateMode = 'unlock';    // 'unlock' | 'create'
-        function openPinGate(mode) {
-            pinGateMode = mode;
+        // ---- Convert the old PIN store (one time) ----
+        function convertLegacyStore() {
             document.getElementById('pin-input').value = '';
-            document.getElementById('pin-gate-title').textContent =
-                mode === 'create' ? 'Set a PIN to protect your pins' : 'Enter PIN to unlock pins';
-            document.getElementById('pin-gate-submit').textContent =
-                mode === 'create' ? 'Set PIN' : 'Unlock';
             document.getElementById('pin-error').textContent = '';
             document.getElementById('pin-gate-modal').classList.add('active');
             setTimeout(() => document.getElementById('pin-input').focus(), 100);
         }
         function closePinGate() {
             document.getElementById('pin-gate-modal').classList.remove('active');
-            pendingPinAction = null;
         }
         async function submitPin() {
             const pin = document.getElementById('pin-input').value;
-            if (!pin || pin.length < 4) {
-                document.getElementById('pin-error').textContent = 'Use at least 4 digits/characters.';
-                return;
-            }
-            try {
-                if (pinGateMode === 'create') await createPinStore(pin);
-                else await unlockPins(pin);
-                document.getElementById('pin-gate-modal').classList.remove('active');
-                const act = pendingPinAction; pendingPinAction = null;
-                if (act) await act();
-            } catch (e) {
-                document.getElementById('pin-error').textContent = 'Wrong PIN — nothing revealed.';
-            }
+            if (!pin) return;
+            let n;
+            try { n = await migrateLegacyStore(pin); }
+            catch (e) { document.getElementById('pin-error').textContent = 'Wrong PIN. Nothing changed.'; return; }
+            closePinGate();
+            renderPins(); renderFinds(); paintLogSession();
+            showToast('Converted ' + n + ' pins and finds', '✓');
         }
+        function discardLegacyStore() {
+            if (!confirm('Delete the old locked pins and finds without opening them? This cannot be undone.')) return;
+            try { localStorage.removeItem(LEGACY_STORE_KEY); } catch (e) {}
+            closePinGate();
+            renderPins(); renderFinds();
+            showToast('Old pins deleted', 'trash');
+        }
+        const LEGACY_NOTE = '<div class="scope-empty">Older pins are still locked with your old PIN.<br>' +
+            '<button class="ctrl-btn" style="margin-top:0.7rem" onclick="convertLegacyStore()">Convert</button></div>';
 
         // ---- Pins view / export ----
-        // Pins live in the Survey tab beside the logged finds: same encrypted
-        // store, same PIN, same kind of record. Opening the tab never prompts
-        // for the PIN -- only "Unlock to view" does.
+        // Pins live in the Survey tab beside the logged finds: same store,
+        // same kind of record.
         function openPins() { showTab('survey'); }
-        function unlockPinsView() {
-            pendingPinAction = () => { renderPins(); renderFinds(); };
-            openPinGate('unlock');
-        }
         function renderPins() {
             const body = document.getElementById('pins-body');
             if (!body) return;
-            if (!pinKey && pinStoreExists()) {
-                body.innerHTML = '<div class="scope-empty">Saved pins are locked.<br>' +
-                    '<button class="ctrl-btn" style="margin-top:0.7rem" onclick="unlockPinsView()">Unlock to view</button></div>';
-                return;
-            }
+            const legacy = legacyStoreExists() ? LEGACY_NOTE : '';
             if (pinsCache.length === 0) {
-                body.innerHTML = '<div class="scope-empty">No pins yet. Tap <strong>Record</strong> on the Sweep screen and confirm a device to drop one.</div>';
+                body.innerHTML = legacy + '<div class="scope-empty">No pins yet. Tap <strong>Record</strong> on the Sweep screen and confirm a device to drop one.</div>';
             } else {
-                body.innerHTML = pinsCache.map((p, i) => {
+                body.innerHTML = legacy + pinsCache.map((p, i) => {
                     const cat = categoryOf(p.category);
                     return '<div class="scope-row" style="border-left:4px solid ' + cat.color + '">' +
                         '<div class="scope-main">' +
@@ -2481,9 +2473,9 @@
             await savePins();
             renderPins();
         }
-        // One store, one key: this takes the logged finds and their photos too.
+        // One store: this takes the logged finds, their photos and device labels too.
         function wipePinsConfirm() {
-            if (!confirm('Delete every saved pin and logged find permanently? This cannot be undone.')) return;
+            if (!confirm('Delete every saved pin, logged find, photo and device label permanently? This cannot be undone.')) return;
             wipePins();
             renderPins();
             renderFinds();
@@ -2525,33 +2517,10 @@
         //  Camera evidence: a photo + GPS pin of a surveillance camera.
         // =====================================================================
         // Triggered from the capture-done screen so the photo and GPS are tied
-        // to that camera's packet capture. The photo is encrypted with the SAME
-        // PIN key as the pins (AES-GCM, its own IV) and stored as a file --
-        // photos are far too big for the localStorage pin blob. Both the pin
-        // index and the photo are ciphertext; nothing readable is written by us.
-        // (The OS camera keeps its own temp copy of the shot -- we encrypt what
-        // we store, we can't scrub the OS cache. The button says so.)
-        async function encryptBytes(bytes) {
-            const iv = crypto.getRandomValues(new Uint8Array(12));
-            const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, pinKey, bytes);
-            const out = new Uint8Array(12 + ct.byteLength);
-            out.set(iv, 0);
-            out.set(new Uint8Array(ct), 12);
-            return out;
-        }
-        async function decryptBytes(buf) {
-            const iv = buf.slice(0, 12), ct = buf.slice(12);
-            const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, pinKey, ct);
-            return new Uint8Array(pt);
-        }
-
-        // Run cb once the pin store is unlocked. Reuses the PIN gate: unlock an
-        // existing store, or create one on first use.
-        function ensurePinUnlocked(cb) {
-            if (pinKey) { cb(); return; }
-            pendingPinAction = cb;
-            openPinGate(pinStoreExists() ? 'unlock' : 'create');
-        }
+        // to that camera's packet capture. The photo is a file in the app's
+        // private storage (Directory.Data), never shared Documents -- photos are
+        // far too big for the localStorage store. (The OS camera keeps its own
+        // temp copy of the shot; we can't scrub the OS cache. The note says so.)
 
         // The analysis of the most recent capture, so "Log this device" can
         // auto-attach the detected signature.
@@ -2669,11 +2638,11 @@
         async function logDevice(category) {
             category = category || 'Unconfirmed';
             if (!window.Camera || !capNativeFs()) { showToast('Camera unavailable on this platform', '✕'); return; }
-            ensurePinUnlocked(async () => {
+            {
                 const sig = lastAnalysis && lastAnalysis.signature ? lastAnalysis.signature : null;
                 // Android can kill the app while the camera is in front, and the
                 // photo then comes back through appRestoredResult to a fresh app
-                // that has lost lastAnalysis and the PIN key. Stash what the find
+                // that has lost lastAnalysis. Stash what the find
                 // needs; the capture file beside it is already plaintext on disk.
                 try { localStorage.setItem(PENDING_FIND_KEY, JSON.stringify({ sig: sig, capture: capFileName || null, category: category })); } catch (e) {}
                 let shot;
@@ -2682,16 +2651,15 @@
                 } catch (e) { showToast('Photo cancelled', '…'); return; }
                 if (!shot || !shot.base64String) { showToast('No photo taken', '✕'); return; }
                 await saveFindFromShot(shot.base64String, sig, capFileName || null, category);
-            });
+            }
         }
 
         const PENDING_FIND_KEY = 'pendingFind';
         async function saveFindFromShot(base64, sig, capture, category) {
                 let photoName = null;
                 try {
-                    const enc = await encryptBytes(unb64(base64));
-                    photoName = 'signalsweep-photos/dev-' + Date.now() + '.enc';
-                    await window.CapFilesystem.writeFile({ path: photoName, data: b64(enc), directory: window.CapDirectory.Documents, recursive: true });
+                    photoName = 'photos/dev-' + Date.now() + '.jpg';
+                    await window.CapFilesystem.writeFile({ path: photoName, data: base64, directory: window.CapDirectory.Data, recursive: true });
                 } catch (e) { showToast('Could not save the photo', '✕'); return; }
                 const find = {
                     id: 'f' + Date.now(), ts: Date.now(),
@@ -2726,15 +2694,12 @@
                 let ctx = {};
                 try { ctx = JSON.parse(localStorage.getItem(PENDING_FIND_KEY)) || {}; } catch (e) {}
                 openFinder();
-                showToast('Android restarted the app — unlock to save the photo', 'camera');
-                ensurePinUnlocked(() => saveFindFromShot(r.data.base64String, ctx.sig || null, ctx.capture || null, ctx.category || 'Unconfirmed'));
+                saveFindFromShot(r.data.base64String, ctx.sig || null, ctx.capture || null, ctx.category || 'Unconfirmed');
             });
         }
 
-        // Full evidence bundle for DeFlock verification: decrypt photos, write
-        // coordinates (OSM + CSV), and copy the linked packet captures into one
-        // folder, then report where it landed.
-        // Full evidence bundle for DeFlock: decrypt each find's photo, write
+        // Full evidence bundle for DeFlock: copy each find's photo out of
+        // private storage, write
         // coordinates + signature (OSM + CSV), and copy the linked raw captures
         // into one folder. A find with no GPS yet still exports photo + signature
         // + capture -- just no OSM node.
@@ -2755,7 +2720,7 @@
         }
         async function exportEvidenceBundle() {
             if (!capNativeFs()) { showToast('File storage unavailable', '✕'); return; }
-            ensurePinUnlocked(async () => {
+            {
                 if (!findsCache.length) { showToast('Nothing to export yet — tap a survey, then Log this device', 'info'); return; }
                 const dir = 'signalsweep-evidence-' + capStamp();
                 const D = window.CapDirectory.Documents, U = window.CapEncoding.UTF8;
@@ -2773,9 +2738,8 @@
                     osm += findOsmNode(f, i, sigLabel, photoOut);
                     if (f.photo) {
                         try {
-                            const r = await window.CapFilesystem.readFile({ path: f.photo, directory: D });
-                            const pt = await decryptBytes(unb64(r.data));
-                            await window.CapFilesystem.writeFile({ path: dir + '/' + photoOut, data: b64(pt), directory: D, recursive: true });
+                            const r = await window.CapFilesystem.readFile({ path: f.photo, directory: window.CapDirectory.Data });
+                            await window.CapFilesystem.writeFile({ path: dir + '/' + photoOut, data: r.data, directory: D, recursive: true });
                             photos++;
                         } catch (e) {}
                     }
@@ -2791,7 +2755,7 @@
                 await window.CapFilesystem.writeFile({ path: dir + '/cameras.csv', data: csv, directory: D, encoding: U, recursive: true });
                 await window.CapFilesystem.writeFile({ path: dir + '/cameras.osm', data: osm, directory: D, encoding: U, recursive: true });
                 showToast(findsCache.length + ' finds · ' + photos + ' photos → Documents/' + dir, '✓');
-            });
+            }
         }
 
         // ---- The Survey tab (investigation workflow) ----
@@ -2799,10 +2763,6 @@
         // flow and the onclicks already call, and they now just move tabs.
         function openFinder() { showTab('survey'); }
         function closeFinder() { showTab('sweep'); }
-        function unlockFindsView() {
-            pendingPinAction = renderFinds;
-            openPinGate(pinStoreExists() ? 'unlock' : 'create');
-        }
         // Every capture on the phone is a survey. The list reads the .sscap files
         // themselves, so viewing needs no PIN and keeps no second history.
         // ponytail: verdicts are computed on tap, not per row; analyzing every
@@ -2825,19 +2785,15 @@
             const cnt = document.getElementById('finds-count');
             if (!el) return;
             const surveys = await listSurveys();
-            const locked = !pinKey && pinStoreExists();
             if (cnt) cnt.textContent = surveys.length;
             const byCap = {};
-            if (!locked) findsCache.forEach((f, i) => { (byCap[f.capture] = byCap[f.capture] || []).push(i); });
+            findsCache.forEach((f, i) => { (byCap[f.capture] = byCap[f.capture] || []).push(i); });
             const photoLine = i => {
                 const f = findsCache[i];
                 const loc = f.lat != null ? f.lat.toFixed(5) + ', ' + f.lng.toFixed(5) + ' · ±' + Math.round(f.acc) + 'm' : ico('alert') + ' no location yet';
                 return '<div class="scope-sub">' + ico('camera') + ' ' + loc + ' · <a href="#" onclick="event.stopPropagation();deleteFind(' + i + ');return false">remove</a></div>';
             };
-            let html = locked
-                ? '<div class="scope-empty">Photos and locations are locked. ' +
-                  '<button class="ctrl-btn" style="margin-top:0.5rem" onclick="unlockFindsView()">Unlock</button></div>'
-                : '';
+            let html = legacyStoreExists() ? LEGACY_NOTE : '';
             html += surveys.map(s => {
                 const mine = byCap[s.name] || [];
                 return '<div class="scope-row" style="border-left:4px solid var(--accent-cyan)">' +
@@ -2850,7 +2806,7 @@
                 '</div>';
             }).join('');
             // Logged photos whose capture is gone (deleted, or logged without one).
-            const orphans = locked ? [] : findsCache.map((f, i) => i).filter(i => !surveys.some(s => s.name === findsCache[i].capture));
+            const orphans = findsCache.map((f, i) => i).filter(i => !surveys.some(s => s.name === findsCache[i].capture));
             if (!surveys.length && !orphans.length) {
                 el.innerHTML = html + '<div class="scope-empty">No surveys yet. Capture an environment above.</div>';
                 return;
@@ -2908,7 +2864,7 @@
         function deleteFind(i) {
             const f = findsCache[i];
             if (f && f.photo && window.CapFilesystem) {
-                try { window.CapFilesystem.deleteFile({ path: f.photo, directory: window.CapDirectory.Documents }); } catch (e) {}
+                window.CapFilesystem.deleteFile({ path: f.photo, directory: window.CapDirectory.Data }).catch(() => {});
             }
             findsCache.splice(i, 1);
             savePins();
@@ -3363,9 +3319,6 @@
             paintRecord();
             paintLogSession();
             showToast('Recording — the board is logging', '●');
-            // Auto-pin writes without a prompt, so the store must already be
-            // open. Ask now, while parked; skip it and this drive just asks.
-            if (pinAuto.size && !pinKey) openPinGate(pinStoreExists() ? 'unlock' : 'create');
         }
 
         // A recording ends when the link does (field, 2026-12-01: a dropped
@@ -5831,42 +5784,51 @@
                                              huntTrace.length === 0 && huntMac === '' &&
                                              ignoredMacs.size === 0;
 
-                // Crypto round-trip: create → save → reload → unlock
-                await createPinStore('1234');
-                pinsCache.push({ mac: 'AA:BB', category: 'ALPR / Camera', lat: 30.2, lng: -92.0, acc: 5, ts: 1 });
+                // Store round-trip: plaintext v3, pins + finds + labels.
+                pinsCache = [{ mac: 'AA:BB', category: 'ALPR / Camera', lat: 30.2, lng: -92.0, acc: 5, ts: 1 }];
+                findsCache = [{ id: 'f1', category: 'ALPR / Camera', signature: { label: 'Flock IE', sampleMac: 'aa:bb' }, photo: null, capture: 'c.sscap', lat: null, lng: null, acc: null, ts: 1 }];
+                labelsCache = { 'AA:BB:CC:00:00:01': { name: 'Kitchen plug', icon: 'plug' } };
                 await savePins();
-                pinKey = null; pinsCache = [];
-                await unlockPins('1234');
-                results.cryptoRoundTrip = pinsCache.length === 1 && pinsCache[0].mac === 'AA:BB';
-                // Photo bytes encrypt->decrypt on the same PIN key (the camera
-                // evidence path). Includes high bytes to catch any text mangling.
-                const photoBytes = new Uint8Array([0, 1, 2, 250, 251, 252, 255, 128, 64]);
-                const encP = await encryptBytes(photoBytes);
-                const decP = await decryptBytes(encP);
-                // A real camera photo is megabytes; the tiny case above never
-                // tripped the old spread-based b64() that overflowed at ~0.5 MB.
-                const bigPhoto = new Uint8Array(3 * 1048576).map((_, i) => (i * 131) & 0xff);
-                let bigOk = false;
-                try {
-                    const back = await decryptBytes(unb64(b64(await encryptBytes(bigPhoto))));
-                    bigOk = back.length === bigPhoto.length && back.every((b, i) => b === bigPhoto[i]);
-                } catch (e) {}
-                results.photoRoundTrip = decP.length === photoBytes.length &&
-                                         decP.every((b, i) => b === photoBytes[i]) && bigOk;
-                // Wrong PIN reveals nothing
-                pinKey = null; pinsCache = [];
-                let wrongFailed = false;
-                try { await unlockPins('9999'); } catch (e) { wrongFailed = true; }
-                results.wrongPinRejected = wrongFailed && pinsCache.length === 0;
-
-                // Finds persist in the same encrypted store as pins.
-                await createPinStore('1234');
-                findsCache.push({ id: 'f1', category: 'ALPR / Camera', signature: { label: 'Flock IE', sampleMac: 'aa:bb' }, photo: null, capture: 'c.sscap', lat: null, lng: null, acc: null, ts: 1 });
-                pinsCache.push({ mac: 'PP', category: 'ALPR / Camera', lat: 1, lng: 2, acc: 5, ts: 1 });
-                await savePins();
-                pinKey = null; pinsCache = []; findsCache = [];
-                await unlockPins('1234');
-                results.findsRoundTrip = findsCache.length === 1 && findsCache[0].signature.label === 'Flock IE' && pinsCache.length === 1;
+                pinsCache = []; findsCache = []; labelsCache = {};
+                loadStore();
+                results.storeRoundTrip = pinsCache.length === 1 && pinsCache[0].mac === 'AA:BB' &&
+                    findsCache[0].signature.label === 'Flock IE' &&
+                    labelsCache['AA:BB:CC:00:00:01'].icon === 'plug' &&
+                    JSON.parse(localStorage.getItem(STORE_KEY)).v === 3;
+                // A real camera photo is megabytes; the old spread-based b64()
+                // overflowed the call stack at ~0.5 MB.
+                {
+                    const big = new Uint8Array(3 * 1048576).map((_, i) => (i * 131) & 0xff);
+                    const back = unb64(b64(big));
+                    results.b64Chunked = back.length === big.length && back.every((b, i) => b === big[i]);
+                }
+                // The one-shot convert from the old PIN store.
+                {
+                    const legacyBlob = async (obj) => {
+                        const salt = crypto.getRandomValues(new Uint8Array(16));
+                        const key = await deriveKey('1234', salt);
+                        const iv = crypto.getRandomValues(new Uint8Array(12));
+                        const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, new TextEncoder().encode(JSON.stringify(obj)));
+                        localStorage.setItem(LEGACY_STORE_KEY, JSON.stringify({ v: 2, salt: b64(salt), iv: b64(iv), ct: b64(ct) }));
+                    };
+                    await legacyBlob({ pins: [{ mac: 'OLD', lat: 1, lng: 2, acc: 3, ts: 1, category: 'x' }], finds: [{ id: 'fo', photo: null }] });
+                    pinsCache = [{ mac: 'NEW', lat: 1, lng: 2, acc: 3, ts: 2, category: 'x' }]; findsCache = []; await savePins();
+                    let threw = false;
+                    try { await migrateLegacyStore('9999'); } catch (e) { threw = true; }
+                    results.legacyWrongPin = threw && legacyStoreExists() && pinsCache.length === 1 && findsCache.length === 0;
+                    const n = await migrateLegacyStore('1234');
+                    results.legacyMergeKeepsNew = n === 2 && pinsCache.map(p => p.mac).join() === 'NEW,OLD' &&
+                        findsCache.length === 1 && !legacyStoreExists() &&
+                        JSON.parse(localStorage.getItem(STORE_KEY)).pins.length === 2;
+                    await legacyBlob([{ mac: 'V1', lat: 1, lng: 2, acc: 3, ts: 1, category: 'x' }]);
+                    pinsCache = []; findsCache = [];
+                    await migrateLegacyStore('1234');
+                    results.legacyV1 = pinsCache.length === 1 && pinsCache[0].mac === 'V1' && findsCache.length === 0;
+                }
+                // Delete all takes the labels too.
+                labelsCache = { X: { name: 'a', icon: 'plug' } }; await savePins();
+                wipePins();
+                results.wipeClearsLabels = Object.keys(labelsCache).length === 0 && !localStorage.getItem(STORE_KEY);
 
                 // Pins: "Yes, always" pins a category without a prompt, and every
                 // pin carries the fix from FIRST SIGHTING, not from the tap.
@@ -5883,14 +5845,11 @@
                     fixN = 100;                  // a fix taken at the tap would read 101
                     await consentYes();
                     results.pinAutoSightingFix = autoOk && pinsCache.length === 2 && pinsCache[1].lat === 11;
-                    // A vague fix, or a locked store, falls back to asking.
+                    // A vague fix falls back to asking.
                     sightFix = null; getFix = () => Promise.resolve({ lat: 1, lng: 2, acc: 500 });
                     ingestTargets([{ mac: 'EE:00:03', type: 'Tracker', rssi: -60, confidence: 80 }]);
                     await new Promise(r => setTimeout(r, 30));
-                    const k = pinKey; pinKey = null; sightFix = null;
-                    getFix = () => Promise.resolve({ lat: 1, lng: 2, acc: 5 });
-                    ingestTargets([{ mac: 'EE:00:04', type: 'Tracker', rssi: -60, confidence: 80 }]);
-                    results.pinAutoFallsBack = pinsCache.length === 2 && consentQueue.length === 2;
+                    results.pinAutoFallsBack = pinsCache.length === 2 && consentQueue.length === 1;
                     // Weak hints and label-only rows never pin or ask, even with auto on.
                     pinAuto = new Set(['none', 'other', 'alpr']);
                     ingestTargets([{ mac: 'EE:00:05', type: 'Flock Safety', matched_rule: 'Flock Safety MAC', rssi: -90, confidence: 30 },
@@ -5898,8 +5857,8 @@
                                    { mac: 'EE:00:07', matched_rule: 'Lite-On Vendor IE (weak)', rssi: -70, confidence: 30 },
                                    { mac: 'EE:00:08', type: 'Flock Safety', matched_rule: 'Flock wildcard probe', rssi: -90, confidence: 60 }]);
                     await new Promise(r => setTimeout(r, 30));
-                    results.noPinForHints = pinsCache.length === 2 && consentQueue.length === 2;
-                    pinKey = k; getFix = realFix; sightFix = null; pinAuto = new Set();
+                    results.noPinForHints = pinsCache.length === 2 && consentQueue.length === 1;
+                    getFix = realFix; sightFix = null; pinAuto = new Set();
                     recordEnabled = false; consentQueue = []; handledMacs.clear();
                 }
                 // A dropped link ends the recording and parks it for readback.
@@ -5935,19 +5894,6 @@
                     findOsmNode({ category: 'Unconfirmed', lat: 1, lng: 2 }, 0, 's', '') === '' &&
                     findOsmNode({ category: 'ALPR / Camera', lat: null, lng: null }, 0, 's', '') === '' &&
                     categoryOf('ALPR / Camera').key === 'alpr' && categoryOf('Surveillance Camera').key === 'alpr';
-
-                // v1 store (a bare pins array) still unlocks; finds default to [].
-                {
-                    const salt = crypto.getRandomValues(new Uint8Array(16));
-                    const key = await deriveKey('1234', salt);
-                    const iv = crypto.getRandomValues(new Uint8Array(12));
-                    const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key,
-                        new TextEncoder().encode(JSON.stringify([{ mac: 'OLD', lat: 1, lng: 2, acc: 3, ts: 1, category: 'x' }])));
-                    localStorage.setItem(PIN_STORE_KEY, JSON.stringify({ v: 1, salt: b64(salt), iv: b64(iv), ct: b64(ct) }));
-                    pinKey = null; pinsCache = []; findsCache = [];
-                    await unlockPins('1234');
-                    results.v1Migration = pinsCache.length === 1 && pinsCache[0].mac === 'OLD' && findsCache.length === 0;
-                }
 
                 // Alert log: a hand-built 16-byte record, laid out exactly as
                 // firmware/src/alert_log.h packs it, must decode to the values

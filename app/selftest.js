@@ -1257,6 +1257,22 @@ console.log('[signalsweep self-test] attack-gear rules gated by the Attack toggl
     console.log('[signalsweep self-test] no third-party font hosts: ok');
 }
 
+// No PIN (2026-12-02): pins, finds, photos and labels live in app-private
+// storage behind the phone's lock. Guard the three ways that could quietly
+// regress: backup on (location data in a cloud backup), a photo written to
+// shared Documents, or PIN-gate code/copy creeping back.
+{
+    const bad = [];
+    const manifest = readFileSync(new URL('./android/app/src/main/AndroidManifest.xml', import.meta.url), 'utf8');
+    if (!/android:allowBackup="false"/.test(manifest)) bad.push('allowBackup must be false');
+    for (const w of ['pinKey', 'openPinGate(', 'ensurePinUnlocked', 'encryptBytes'])
+        if (appSrc.includes(w)) bad.push('app.js still has ' + w);
+    if (/photoName[\s\S]{0,160}CapDirectory\.Documents/.test(appSrc)) bad.push('photo written to shared Documents');
+    if (/encrypted behind your PIN|encrypted database/.test(htmlSrc)) bad.push('stale PIN copy in index.html');
+    if (bad.length) { console.log('FAIL: no-PIN store:', bad); process.exit(1); }
+    console.log('[signalsweep self-test] no-PIN store guards: ok');
+}
+
 const results = await global.__signalsweepSelfTest();
 const failed = Object.entries(results).filter(([, v]) => !v).map(([k]) => k);
 console.log('[signalsweep self-test]', results);

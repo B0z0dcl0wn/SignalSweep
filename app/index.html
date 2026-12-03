@@ -188,7 +188,7 @@
             pointer-events: auto;
         }
 
-        /* The PIN gate is summoned from on top of another modal (the capture
+        /* The convert sheet (#pin-gate-modal) was once a PIN gate summoned from on top of another modal (the capture
            screen's "Log this camera", the Pins sheet's "Evidence bundle"), and
            all overlays share a z-index, so DOM order would leave the gate hidden
            behind them -- a keypad over an invisible prompt. Keep it on top. */
@@ -1087,7 +1087,7 @@
 
         <main id="tab-survey" class="tab">
             <div class="finder-topbar"><h2><svg class="ico" aria-hidden="true"><use href="#i-antenna"/></svg> Site Survey</h2></div>
-            <p class="set-note">Stand next to a suspect device, capture the raw air, and the app tells you its signature — then log it (photo + GPS) to your encrypted database and export it for DeFlock. Captures need the USB cable, or an SD card in the board.</p>
+            <p class="set-note">Stand next to a suspect device, capture the raw air, and the app tells you its signature — then log it (photo + GPS) to the app's private storage and export it for DeFlock. Captures need the USB cable, or an SD card in the board.</p>
 
             <section class="finder-card">
                 <h3 class="set-label">1 · Investigate an environment</h3>
@@ -1124,7 +1124,7 @@
                     <div id="cap-analysis" style="margin:10px 0;"></div>
                     <div id="cap-log-step">
                     <h3 class="set-label">2 · Log this device</h3>
-                    <p class="set-note">A photo drops the device into your encrypted database with the detected signature and this capture attached. GPS fills in on its own — a slow fix won't lose the photo. (Your camera app keeps its own copy of the shot.)</p>
+                    <p class="set-note">A photo saves the device in the app's private storage with the detected signature and this capture attached. GPS fills in on its own — a slow fix won't lose the photo. (Your camera app keeps its own copy of the shot.)</p>
                     <p class="set-note">What are you photographing? Only a camera you're sure of goes on the map in the export.</p>
                     <div style="display:flex;flex-direction:column;gap:8px;">
                         <button class="ctrl-btn on" onclick="logDevice('ALPR / Camera')"><svg class="ico" aria-hidden="true"><use href="#i-camera"/></svg> Flock / ALPR camera</button>
@@ -1139,22 +1139,21 @@
 
             <section class="finder-card">
                 <h3 class="set-label">Survey log (<span id="finds-count">0</span>)</h3>
-                <p class="set-note">Every survey on this phone, newest first. Tap one to analyze it again or log a photo against it. Photos and locations are encrypted behind your PIN.</p>
+                <p class="set-note">Every survey on this phone, newest first. Tap one to analyze it again or log a photo against it. Photos and locations stay in the app's private storage, protected by your phone's lock screen.</p>
                 <div id="finds-list" style="margin:0.6rem 0;"></div>
                 <button class="ctrl-btn on" style="width:100%;" onclick="exportEvidenceBundle()"><svg class="ico" aria-hidden="true"><use href="#i-package"/></svg> Export evidence bundle</button>
                 <p class="set-note">Export decrypts everything to <code>Documents/signalsweep-evidence-&lt;date&gt;/</code> — photos, <code>cameras.csv</code>, <code>cameras.osm</code> and the raw captures. Grab it with the Files app, a USB file transfer, or <code>adb pull /sdcard/Documents/</code>. That folder is plaintext: delete it once it's off the phone.</p>
             </section>
 
-            <!-- Saved pins. Same encrypted store as the finds above, same PIN,
+            <!-- Saved pins. Same store as the finds above,
                  same reason to exist: a geolocated record of surveillance
                  hardware you chose to mark. The only difference is that one
                  came from driving past and the other from standing at the pole
                  with a camera, which is not a reason to keep them in two tabs
-                 with two exports. Opening this tab never prompts for the PIN --
-                 only "Unlock to view" does. -->
+                 with two exports. -->
             <section class="finder-card">
                 <h3 class="set-label">Saved pins</h3>
-                <p class="set-note">Places you confirmed, one GPS fix each, encrypted behind your PIN. Turn the prompt on with <strong>Record</strong> on the Sweep screen, or in Settings.</p>
+                <p class="set-note">Places you confirmed, one GPS fix each, kept only in the app's private storage, protected by your phone's lock screen. Turn the prompt on with <strong>Record</strong> on the Sweep screen, or in Settings.</p>
                 <div id="pins-body" style="margin:0.6rem 0;"></div>
                 <div class="btn-row">
                     <button class="ctrl-btn" onclick="exportPinsFile()">Export JSON</button>
@@ -1164,7 +1163,7 @@
 
             <section class="finder-card">
                 <h3 class="set-label">Erase</h3>
-                <p class="set-note">One store, one key: this deletes every pin, every logged find and its photos. It cannot be undone, and a forgotten PIN is the same thing &mdash; by design.</p>
+                <p class="set-note">This deletes every pin, logged find, photo and device label. It cannot be undone.</p>
                 <button class="ctrl-btn" style="width:100%;border-color:var(--accent-red);color:var(--accent-red)" onclick="wipePinsConfirm()">Wipe everything saved</button>
             </section>
         </main>
@@ -1215,7 +1214,7 @@
                     <span class="set-idx-t">Signatures<em>The rules the board matches against</em></span>
                     <span class="set-idx-c">&rsaquo;</span>
                 </button>
-                    <p class="set-note set-opsec">This app keeps no history of what it detected or where you went. The only thing stored is location pins you explicitly confirm, encrypted behind your PIN. Manage them under <strong>Survey</strong>.</p>
+                    <p class="set-note set-opsec">This app keeps no history of what it detected or where you went. The only thing stored is location pins you explicitly confirm and the device labels you set, kept only in the app's private storage and protected by your phone's lock screen. Manage pins under <strong>Survey</strong>.</p>
                     <p class="set-note set-ver">SignalSweep %VITE_APP_VERSION%</p>
                 </nav>
 
@@ -1344,8 +1343,7 @@
                     <div class="btn-row" id="pin-mute-list"></div>
                 </div>
                 <p class="set-note" style="margin:0.5rem 0 0.75rem;">
-                    Each matched device asks before saving one GPS fix. Detecting
-                    never needs the PIN.
+                    Each matched device asks before saving one GPS fix.
                     Stopping a recording turns this back off unless you set it here.
                 </p>
                 <div class="btn-row">
@@ -1535,19 +1533,18 @@
                      say what you already decided here. -->
                 <button class="consent-mute" id="consent-mute" onclick="consentMuteCat()">No</button>
             </div>
-            <p style="font-size:0.75rem;color:var(--text-muted);text-align:center;margin-top:0.5rem;">Only this device's location is saved, encrypted behind your PIN.</p>
+            <p style="font-size:0.75rem;color:var(--text-muted);text-align:center;margin-top:0.5rem;">Only this device's location is saved, in the app's private storage.</p>
         </div>
     </div>
 
-    <!-- PIN Gate Modal -->
+    <!-- Old PIN store: one-time convert -->
     <div class="modal-overlay" id="pin-gate-modal">
         <div class="modal-card">
             <button class="modal-close-btn" onclick="closePinGate()">&times;</button>
-            <div class="modal-header"><h2 id="pin-gate-title">Enter PIN</h2></div>
+            <div class="modal-header"><h2 id="pin-gate-title">Your old pins are locked</h2></div><p class="set-note">Enter the PIN you used before. After this, pins live in the app's private storage, protected by your phone's lock screen, and no PIN is needed again.</p>
             <input class="pin-input" id="pin-input" type="password" inputmode="numeric" autocomplete="off" placeholder="••••" onkeydown="if(event.key==='Enter')submitPin()">
             <div id="pin-error" style="color:var(--accent-red);font-size:0.8rem;text-align:center;min-height:1em;"></div>
-            <div class="modal-actions"><button class="ctrl-btn on" id="pin-gate-submit" onclick="submitPin()">Unlock</button></div>
-            <p style="font-size:0.75rem;color:var(--text-muted);text-align:center;margin-top:0.5rem;">Detecting and beeping never needs a PIN. This only protects your recorded pins. Forget it and the pins are unrecoverable — by design.</p>
+            <div class="modal-actions"><button class="ctrl-btn on" id="pin-gate-submit" onclick="submitPin()">Convert</button> <button class="ctrl-btn" onclick="discardLegacyStore()">Forgot it &mdash; delete them</button></div>
         </div>
     </div>
 
