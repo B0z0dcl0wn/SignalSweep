@@ -1092,6 +1092,8 @@ for (const want of ['"3081"', '"3082"', '"3083"', '"flipper"', '"Pineapple_"', '
         regFail.push('firmware/test/run.sh no longer runs axon_checks_test');
     if (!/capture_summary_test/.test(readFileSync(new URL('../firmware/test/run.sh', import.meta.url), 'utf8')))
         regFail.push('firmware/test/run.sh no longer runs capture_summary_test');
+    if (!/follow_detect_test/.test(readFileSync(new URL('../firmware/test/run.sh', import.meta.url), 'utf8')))
+        regFail.push('firmware/test/run.sh no longer runs follow_detect_test');
     // fe6c: the bare UUID lists (60); only a serial in its service data beeps,
     // and AxonCadabra's replayed serial never counts as Axon.
     for (const call of ruleCalls.match(/addRule\([^;]*"fe6c"[^;]*\);/gi) || [])
