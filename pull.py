@@ -38,7 +38,7 @@ from datetime import datetime, timezone
 ESP_VID = 0x303A
 CARD_NAME = re.compile(r"^[A-Z0-9]{1,8}\.[A-Z0-9]{1,3}$")   # sd_store.cpp only writes 8.3 names
 LOG_REC = 16                                               # alert_log.h record size
-CATS = ["ALPR/Camera", "Body cam", "Drone", "Tracker", "Other"]   # AlertCategory order
+CATS = ["ALPR/Camera", "Body cam", "Drone", "Tracker", "Other", "Following you"]   # AlertCategory order
 CAP_HDR = struct.Struct("<BIIBbHH")                        # mode_capture.cpp record header
 PHONE_DIR = "/sdcard/Documents"                            # Capacitor Directory.Documents
 

@@ -239,7 +239,7 @@
 'use strict';
 const $ = id => document.getElementById(id);
 const CARD_NAME = /^[A-Z0-9]{1,8}\.[A-Z0-9]{1,3}$/;       // sd_store.cpp writes 8.3 names only
-const CATS = ['ALPR/Camera', 'Body cam', 'Drone', 'Tracker', 'Other'];   // AlertCategory order
+const CATS = ['ALPR/Camera', 'Body cam', 'Drone', 'Tracker', 'Other', 'Following you'];   // AlertCategory order
 let port = null, reader = null, writer = null, rx = '', listeners = [], busy = false, card = [];
 const td = new TextDecoder();
 
