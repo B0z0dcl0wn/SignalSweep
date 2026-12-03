@@ -34,6 +34,12 @@
             // it into the generic bucket titled every unnamed phone "Match"
             // behind a warning triangle, then counted it under Cameras.
             if (!c) return { key: 'none', label: '', color: 'var(--ss-text-muted)', icon: '' };
+            // First, as in the firmware: a follower is a tracker renamed on trip
+            // ("Following you"), and the tracker test below would claim it. It
+            // stays under the tracker key (Trackers tab, pin rules); only the
+            // label and its own beep toggle (BEEP_BITS.follow) differ.
+            if (c.indexOf('follow') >= 0)
+                return { key: 'tracker', label: 'Following you', color: 'var(--ss-cat-tracker)', icon: 'alert' };
             if (c.indexOf('drone') >= 0 || c.indexOf('remote id') >= 0 || c.indexOf('uas') >= 0)
                 return { key: 'drone',   label: 'Drone',      color: 'var(--ss-cat-drone)', icon: 'drone' };
             if (c.indexOf('track') >= 0 || c.indexOf('airtag') >= 0 || c.indexOf('tile') >= 0 ||
@@ -3495,7 +3501,7 @@
         // Which categories the buzzer is allowed to speak. One bit per firmware
         // AlertCategory -- this bit order IS the contract with
         // hardware_manager.h's enum; change one, change both.
-        const BEEP_BITS = { alpr: 1, bodycam: 2, drone: 4, tracker: 8, generic: 16 };
+        const BEEP_BITS = { alpr: 1, bodycam: 2, drone: 4, tracker: 8, generic: 16, follow: 32 };
 
         // Device is the authority, same as the radios: the boxes paint from the
         // last CMD:CFG, never optimistically. The mask persists on the board, so
@@ -3590,7 +3596,7 @@
             const sound = buzzerOn, light = ledMode !== 0;
             const icon = n === 0 || (!sound && !light) ? 'bell-off'
                        : sound && light ? 'bell' : sound ? 'volume' : 'bulb';
-            const one = n === 1 ? { alpr: 'ALPR', bodycam: 'body cams', drone: 'drones', tracker: 'trackers', generic: 'other' }[keys.find(k => deviceBeepMask & BEEP_BITS[k])] : null;
+            const one = n === 1 ? { alpr: 'ALPR', bodycam: 'body cams', drone: 'drones', tracker: 'trackers', generic: 'other', follow: 'following trackers' }[keys.find(k => deviceBeepMask & BEEP_BITS[k])] : null;
             const what = !sound && !light ? 'off'
                        : n === 0 ? 'none' : n === keys.length ? 'all' : one || n + '/' + keys.length;
             btn.innerHTML = ico(icon) + ' ' + esc(what);
@@ -3960,7 +3966,7 @@
 
         // Category byte -> label. Mirrors AlertCategory in
         // firmware/src/hardware_manager.h; selftest pins the order.
-        const LOG_CATS = ['ALPR / Camera', 'Body Cam', 'Drone', 'Tracker', 'Other'];
+        const LOG_CATS = ['ALPR / Camera', 'Body Cam', 'Drone', 'Tracker', 'Other', 'Following you'];
 
         function logWallClock(rec) {
             // The current read's board anchors win -- they name the board that
