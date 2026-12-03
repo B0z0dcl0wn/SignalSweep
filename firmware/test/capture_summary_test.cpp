@@ -68,7 +68,7 @@ static void test_golden() {
         }
         rows++;
     }
-    assert(rows == 17);
+    assert(rows == 18);
 }
 
 static void test_json_ssid_escape() {

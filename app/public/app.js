@@ -2705,13 +2705,17 @@
                      : sub === 12 ? 8 : sub === 10 ? 9 : (sub === 13 || sub === 14) ? 10 : 13;
             out.mac = capMac(p, 10); out.bssid = capMac(p, 16);
             let i = (out.kind === 0 || out.kind === 2) ? 36 : out.kind === 1 ? 24 : n;
+            // An AP's channel is its own DS element (IE 3), not the tuned one (see capture_summary.h).
+            let gotSsid = false;
             while (i + 2 <= n) {
                 const l = p[i + 1];
                 if (i + 2 + l > n) break;
-                if (p[i] === 0) {
+                if (p[i] === 0 && !gotSsid) {
+                    gotSsid = true;
                     const b = p.subarray(i + 2, i + 2 + l);
                     if (b.some(x => x)) out.ssid = capText(b);   // all-zero = hidden
-                    break;
+                } else if (p[i] === 3 && l === 1 && out.kind !== 1 && p[i + 2]) {
+                    out.ch = p[i + 2];
                 }
                 i += 2 + l;
             }

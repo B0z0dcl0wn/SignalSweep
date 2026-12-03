@@ -1305,7 +1305,7 @@ else {
             s.ch !== r.ch || s.rssi !== r.rssi || s.ssid !== r.ssid)
             capFail.push('capGolden row ' + i + ' (' + r.kind + '): ' + JSON.stringify(s));
     });
-    if (capGoldenRows.length !== 17) capFail.push('capGolden: expected 17 rows, got ' + capGoldenRows.length);
+    if (capGoldenRows.length !== 18) capFail.push('capGolden: expected 18 rows, got ' + capGoldenRows.length);
     // capKindsOrder: CAP_KINDS indexes by the firmware's CapKind numbers.
     const hdrSrc = readFileSync(new URL('../firmware/src/capture_summary.h', import.meta.url), 'utf8');
     const en = ((hdrSrc.match(/enum CapKind[^{]*\{([\s\S]*?)\}/) || [])[1] || '').split(',').map(x => x.trim()).filter(Boolean);

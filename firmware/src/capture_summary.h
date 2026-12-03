@@ -125,14 +125,19 @@ static inline bool capSummarize(const uint8_t* rec, size_t len, CapSummary* out)
     memcpy(out->mac, a2, 6);
     memcpy(out->bssid, a3, 6);
     size_t i = k == CK_BEACON || k == CK_PROBE_RESP ? 36 : k == CK_PROBE_REQ ? 24 : n;
+    // An AP's channel is its own DS Parameter Set (IE 3), not the tuned one:
+    // a 2.4 GHz AP on 6 is heard while tuned to 4-8, and Lock would park wrong.
+    bool gotSsid = false;
     while (i + 2 <= n) {
         size_t l = p[i + 1];
         if (i + 2 + l > n) break;
-        if (p[i] == 0) {
+        if (p[i] == 0 && !gotSsid) {
+            gotSsid = true;
             bool zero = true;
             for (size_t j = 0; j < l; j++) if (p[i + 2 + j]) zero = false;
             if (!zero) capCopyText(out->ssid, p + i + 2, l);   // all-zero = hidden
-            break;
+        } else if (p[i] == 3 && l == 1 && k != CK_PROBE_REQ && p[i + 2]) {
+            out->ch = p[i + 2];
         }
         i += 2 + l;
     }
