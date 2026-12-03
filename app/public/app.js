@@ -376,13 +376,15 @@
             // the next push, and the map needs its size recomputed after being
             // display:none (Leaflet measures a hidden container as 0x0).
             if (name === 'survey') {
+                renderFinds();
+                renderPins();
+            } else if (name === 'capture') {
                 if (!capturing) capStat = { wifi: 0, ble: 0, drops: 0, remain: capReqSecs };
                 // Card state is read on open: a card pulled or filled since
                 // connect would otherwise show stale. The reply repaints.
                 if (connectionType && !capturing) sendCommand({ raw: 'CMD:CFG' });
                 paintCapture();
                 renderFinds();
-                renderPins();
             } else if (name === 'sweep' && viewMode === 'map' && map) {
                 setTimeout(() => { try { map.invalidateSize(); } catch (e) {} }, 0);
             }
@@ -396,15 +398,35 @@
                     m.rssi != null ? m.rssi + ' dBm' : '', m.ch ? 'ch ' + m.ch : '']
                 .filter(Boolean).filter(function (v, i, a) { return a.indexOf(v) === i; }).join(' · ');
         }
+        // Long-press a row: a sheet with Copy and Capture (user, 2026-12-02).
+        let rowActMac = null;
         document.addEventListener('contextmenu', (e) => {
             const r = e.target.closest && e.target.closest('#targets-list [data-copy]');
             const m = r && liveMatches[r.dataset.copy];
             if (!m) return;
             e.preventDefault();
-            const txt = rowCopyText(m);
-            Promise.resolve(navigator.clipboard && navigator.clipboard.writeText(txt))
-                .then(() => showToast('Copied ' + m.mac, '✓'), () => showToast('Copy failed', '✕'));
+            rowActMac = r.dataset.copy;
+            document.getElementById('row-act-title').textContent = rowCopyText(m);
+            document.getElementById('row-act-modal').classList.add('active');
         });
+        function rowAct(what) {
+            document.getElementById('row-act-modal').classList.remove('active');
+            const m = rowActMac && liveMatches[rowActMac];
+            if (!m) return;
+            if (what === 'copy') {
+                Promise.resolve(navigator.clipboard && navigator.clipboard.writeText(rowCopyText(m)))
+                    .then(() => showToast('Copied ' + m.mac, '✓'), () => showToast('Copy failed', '✕'));
+                return;
+            }
+            if (capturing) { showToast('A capture is already running', '…'); openFinder(); return; }
+            const lab = labelOf(m);
+            const wifi = m.protocol === 'WiFi';
+            if (/\s/.test(m.mac)) { openFinder(); return; }   // a summary row (Tag flood) has no device to pick
+            const ch = wifi && capLockChannels(bandId).indexOf(m.ch) >= 0 ? m.ch : 0;   // never a channel the board can't lock
+            capSetTarget({ mac: String(m.mac).toLowerCase(), ch: ch,
+                           label: (lab && lab.name) || m.name || m.ssid || '' });
+            openFinder();
+        }
         document.addEventListener('click', (e) => {
             const t = e.target.closest('#tabbar button');
             if (t) { showTab(t.dataset.tab); return; }
@@ -1597,6 +1619,7 @@
             // them straight to the file writer before the JSON parser sees them.
             if (capturing && dataStr.charCodeAt(0) === 67 /* 'C' */ && dataStr.startsWith('CAP:')) {
                 capAppend(dataStr.slice(4));
+                capIngestUsbLine(dataStr.slice(4));
                 return;
             }
             // Alert-log readback payload, same shape as CAP: -- raw base64, not
@@ -1619,7 +1642,7 @@
                 const data = JSON.parse(dataStr);
                 rxOk++;
                 // Capture progress / completion frame ({"cap":{...}}).
-                if (data.cap) { handleCapStat(data.cap); return; }
+                if (data.cap) { capOnFrame(data.cap); return; }
                 // Alert-log readback header / done frame ({"logrd":{...}}).
                 if (data.logrd) { handleLogFrame(data.logrd); return; }
                 if (data.sdls) { handleSdList(data.sdls); return; }
@@ -1696,7 +1719,9 @@
         let capFileName = null;
         let capBuf = '';              // accumulates CAP lines between file flushes
         let capFlushTimer = null;
-        let capReqSecs = 300;
+        // ponytail: no duration picker (user, 2026-12-02). Stop ends a capture;
+        // the hour only bounds a forgotten one, since the detector is paused.
+        let capReqSecs = 3600;
         let capToSd = false;          // this capture is being written to the board's SD card
         let capSdFile = null;         // the card file name, from the started ack
         let capStat = { wifi: 0, ble: 0, drops: 0, remain: 0 };
@@ -1737,6 +1762,61 @@
                    p(d.getHours()) + p(d.getMinutes()) + p(d.getSeconds());
         }
 
+        // REC chip: elapsed since this page saw the board's started ack; a
+        // capture adopted mid-run (no ack seen) shows what the board has left.
+        let capStartedAt = null;
+        function capClock(startedAt, remain) {
+            const mmss = t => Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0');
+            return startedAt ? mmss(Math.max(0, Math.floor((Date.now() - startedAt) / 1000))) : mmss(remain || 0) + ' left';
+        }
+        // What to capture: a device picked from Sweep (long-press -> Capture)
+        // and/or a channel from the Lock sheet. Applied when the board says the
+        // capture started (a lock needs a running capture). Memory only.
+        let capTarget = null;   // { mac, ch, label }
+        function capSetTarget(t) { capTarget = t && (t.mac || t.ch) ? t : null; paintCapTarget(); }
+        function capApplyTarget() {
+            const t = capTarget;
+            capTarget = null;
+            if (!t) return;
+            if (t.ch) sendCommand({ raw: 'CMD:CAP:CH:' + t.ch });
+            if (t.mac && liveCap) { liveCap.focus = ''; capSetFocus(t.mac); }
+            paintCapTarget();
+        }
+        function paintCapTarget() {
+            const el = document.getElementById('cap-target');
+            if (!el) return;
+            const t = capTarget;
+            const btn = document.getElementById('cap-start-btn');
+            if (btn) btn.textContent = '◉ Capture ' + (!t ? 'everything' : t.mac ? (t.label || t.mac) : 'channel ' + t.ch);
+            el.innerHTML = !t ? 'Target: <b>everything</b>'
+                : 'Target: <b>' + esc(t.label || t.mac || 'channel ' + t.ch) + '</b>' +
+                  (t.mac && t.label !== t.mac ? ' <span class="cap-legend">' + esc(t.mac) + '</span>' : '') +
+                  (t.ch && (t.mac || t.label) ? ' · ch ' + t.ch : '') + ' <button class="cap-chip on" onclick="capSetTarget(null)">clear</button>';
+        }
+        // The channels the board actually hops (mode_capture's hop list): the
+        // S3 1-11; the C5 by its band setting (c5_radio.h c5BuildHop).
+        function capLockChannels(band) {
+            const g24 = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11], g5 = [36, 40, 44, 48, 149, 153, 157, 161, 165];
+            if (band === null || band === undefined) return g24;
+            return (band === 2 ? [] : g24).concat(band === 1 ? [] : g5);
+        }
+        function openLockSheet() {
+            const cur = capturing ? (liveCap && liveCap.lock) || 0 : (capTarget && capTarget.ch) || 0;
+            document.getElementById('lock-grid').innerHTML = [0].concat(capLockChannels(bandId)).map(c =>
+                '<button class="ctrl-btn' + (c === cur ? ' on' : '') + '" data-lockch="' + c + '">' + (c ? c : 'All') + '</button>').join('');
+            document.getElementById('lock-modal').classList.add('active');
+        }
+        function pickLock(ch) {
+            document.getElementById('lock-modal').classList.remove('active');
+            if (capturing) { sendCommand({ raw: 'CMD:CAP:CH:' + ch }); return; }   // the echo paints it
+            const t = capTarget || {};
+            capSetTarget({ mac: t.mac || '', label: t.label || '', ch: ch });
+        }
+        document.addEventListener('click', e => {
+            const b = e.target.closest && e.target.closest('#lock-grid [data-lockch]');
+            if (b) pickLock(+b.dataset.lockch);
+        });
+
         // Capture now lives inline on the Finder page; this just opens it.
         function openCapture() { openFinder(); }
         // "Done" on the finished-capture panel: reset back to the idle state
@@ -1749,19 +1829,18 @@
             paintCapture();
             renderFinds();
         }
-        function pickCapDuration(secs) {
-            capReqSecs = secs;
-            document.querySelectorAll('.cap-dur').forEach(b =>
-                b.classList.toggle('on', Number(b.dataset.secs) === secs));
-        }
 
         function paintCapture() {
             const idle = document.getElementById('cap-idle');
             const run = document.getElementById('cap-running');
             const done = document.getElementById('cap-done');
             if (!idle) return;
+            const appearing = capturing && run.style.display !== 'block';
             idle.style.display = capturing ? 'none' : 'block';
             run.style.display = capturing ? 'block' : 'none';
+            // The page title and intro are not needed while capturing: put the
+            // live screen at the top (user, 2026-12-02).
+            if (appearing && run.scrollIntoView) run.scrollIntoView({ block: 'start' });
             done.style.display = 'none';
             const warn = document.getElementById('cap-usb-warn');
             const start = document.getElementById('cap-start-btn');
@@ -1778,13 +1857,8 @@
             // Never disable Start: a disabled button swallows the tap, and then
             // nothing says why. startCapture() explains instead.
             if (capturing) {
-                const m = Math.floor(capStat.remain / 60), s = capStat.remain % 60;
-                document.getElementById('cap-remain').textContent = m + ':' + String(s).padStart(2, '0');
-                document.getElementById('cap-wifi').textContent = capStat.wifi;
-                document.getElementById('cap-ble').textContent = capStat.ble;
-                const d = document.getElementById('cap-drops');
-                d.textContent = capStat.drops;
-                d.style.color = capStat.drops > 0 ? 'var(--accent-red)' : '';
+                document.getElementById('cap-remain').textContent = capClock(capStartedAt, capStat.remain);
+                capPaintLive(true);
             }
         }
 
@@ -1826,6 +1900,7 @@
                 capFileName = null;
                 capSdFile = null;
                 capStat = { wifi: 0, ble: 0, drops: 0, remain: capReqSecs };
+                liveCapReset(null, true);
                 capturing = true;
                 sendCommand({ raw: 'CMD:CAP:START:' + capReqSecs + (capToSd ? ':SD' : '') });
                 capArmAck(false);
@@ -1848,6 +1923,8 @@
                 showToast('Could not create capture file', '✕');
                 return;
             }
+            liveCapReset(null, false);
+            liveCap.bytes = header.length;
             capturing = true;
             capAcquireWake();   // keep the screen on so the OS can't kill the capture
             sendCommand({ raw: 'CMD:CAP:START:' + capReqSecs + (capToSd ? ':SD' : '') });
@@ -1932,9 +2009,57 @@
         // capture (e.g. one begun over USB from a PC) can receive an unsolicited
         // frame, including a terminal error -- acting on it would delete a file
         // this session never opened. Only react while WE are capturing.
+        // Every {"cap"} frame lands here. A card frame (it names its `file`) is
+        // adopted even when this page is not capturing: that is the resume after
+        // a dropped link, or a fresh page. A frame without `file` from a capture
+        // we did not start stays ignored (it might delete a file we never opened).
+        let capResumeTimer = null;
+        function capOnFrame(cap) {
+            if (cap.file && !cap.done && !cap.error && !('started' in cap)) {
+                if (!capturing) {
+                    capturing = true; capToSd = true; capSdFile = cap.file; capStartedAt = null;
+                    capStat = { wifi: 0, ble: 0, drops: 0, remain: cap.remain || 0 };
+                }
+                if (!liveCap || liveCap.file !== cap.file) liveCapReset(cap.file, true);
+            }
+            if (capLinkLost) { capLinkLost = false; clearTimeout(capResumeTimer); capResumeTimer = null; }
+            handleCapStat(cap);
+            if (capturing) paintCapture();
+        }
+        // After a reconnect: if the capture finished while we were away, no
+        // frame ever comes. Give it 6 s, then end the view with the card note.
+        function capArmResume() {
+            if (!capLinkLost) return;
+            clearTimeout(capResumeTimer);
+            capResumeTimer = setTimeout(() => {
+                capResumeTimer = null;
+                if (capLinkLost) { capLinkLost = false; capFinishSd(true); }
+            }, 6000);
+        }
+
+        // A lock reply is proof of life but carries no counters: keep the stall
+        // alarm armed exactly as a 1 Hz frame would.
+        function capRearmStall() {
+            clearTimeout(capAckTimer);
+            capAckTimer = setTimeout(() => {
+                if (capturing) capAbort(capToSd
+                    ? 'The board stopped answering mid-capture. What reached the card is kept.'
+                    : 'The board stopped answering mid-capture. The partial capture was kept.', false);
+            }, CAP_STALL_MS);
+        }
+
         function handleCapStat(cap) {
             if (!capturing) return;
             clearTimeout(capAckTimer); capAckTimer = null;
+            // Lock replies carry no counters: never let them zero the tiles,
+            // and a lock problem never ends a capture. The next 1 Hz frame
+            // (under a second away) re-arms the stall watchdog.
+            if (cap.lockerr) { showToast('Lock: ' + cap.lockerr, '✕'); capRearmStall(); return; }
+            if ('lock' in cap && !('wifi' in cap)) {
+                if (liveCap) { liveCap.lock = cap.lock || 0; capPaintLive(true); }
+                capRearmStall();
+                return;
+            }
             if (cap.error) { capAbort('Capture: ' + cap.error, !capToSd); return; }
             // Stall watchdog: the board sends a frame every second. Silence
             // means it rebooted (C5 BT-controller assert) or hung (2026-10-14);
@@ -1944,7 +2069,13 @@
                     ? 'The board stopped answering mid-capture. What reached the card is kept.'
                     : 'The board stopped answering mid-capture. The partial capture was kept.', false);
             }, CAP_STALL_MS);
-            if ('started' in cap) { if (cap.file) capSdFile = cap.file; return; }
+            if ('started' in cap) { capStartedAt = Date.now(); if (cap.file) { capSdFile = cap.file; if (liveCap) liveCap.file = cap.file; } capApplyTarget(); return; }
+            if (capTarget) capApplyTarget();   // the started notification was lost: apply on the first counter frame
+            if (liveCap) {
+                liveCap.lock = cap.lock || 0;
+                liveCap.drops = cap.drops || 0;
+                if (capToSd) capApplyCardFrame(cap);
+            }
             capStat.wifi = cap.wifi || 0;
             capStat.ble = cap.ble || 0;
             capStat.drops = cap.drops || 0;
@@ -1955,13 +2086,16 @@
 
         // A card capture never touches the phone's storage: say where it is and
         // how to get it.
-        function capFinishSd() {
+        // away: the capture ended while the link was down, so its final counts
+        // never reached this phone; say so rather than show the pre-drop count.
+        function capFinishSd(away) {
             capturing = false;
             capReleaseWake();
             const total = capStat.wifi + capStat.ble;
-            document.getElementById('cap-summary').textContent =
-                total + ' packets saved on the card' + (capSdFile ? ' as ' + capSdFile : '') +
-                (capStat.drops > 0 ? ', ' + capStat.drops + ' dropped' : ', none dropped') +
+            document.getElementById('cap-summary').textContent = (away
+                ? 'The capture finished while this phone was disconnected. It is saved on the card' + (capSdFile ? ' as ' + capSdFile : '')
+                : total + ' packets saved on the card' + (capSdFile ? ' as ' + capSdFile : '') +
+                  (capStat.drops > 0 ? ', ' + capStat.drops + ' dropped' : ', none dropped')) +
                 '. Download it from Settings › Recording › SD card.';
             document.getElementById('cap-path').textContent = '';
             // A photo still logs against a card capture (by its card name);
@@ -2627,6 +2761,289 @@
             "b4:e3:f9", "f0:82:c0", "e0:0a:f6"
         ];
         const FLOCK_OUI_SET = new Set(FLOCK_OUIS);
+        // ---- Live capture summaries (Site Survey live screen) ----
+        // One line per record. The board's twin is firmware/src/capture_summary.h
+        // (it summarizes card captures, which never reach the phone raw); both
+        // are held to firmware/test/capture_golden.txt by selftest. CAP_KINDS is
+        // indexed by the board's CapKind numbers: never reorder one alone.
+        const CAP_KINDS = ['BEACON', 'PROBE?', 'PROBE<-', 'DATA->AP', 'DATA<-AP', 'QOSNULL', 'AUTH', 'ASSOC',
+                           'DEAUTH', 'DISASSOC', 'ACTION', 'EAPOL', 'CTRL', 'MGMT', 'DATA', 'BLE ADV'];
+        const CAP_MIX = ['beacon', 'probe', 'data', 'mgmt', 'ble'];
+        function capMixBucket(kind) {
+            if (kind === 0) return 0;
+            if (kind === 1 || kind === 2) return 1;
+            if (kind === 3 || kind === 4 || kind === 5 || kind === 11 || kind === 14) return 2;
+            if (kind === 15) return 4;
+            return 3;
+        }
+        function capMac(b, o) {
+            let z = true, out = [];
+            for (let i = 0; i < 6; i++) { if (b[o + i]) z = false; out.push(b[o + i].toString(16).padStart(2, '0')); }
+            return z ? '' : out.join(':');
+        }
+        const capTextDec = new TextDecoder('utf-8', { fatal: false });
+        function capText(b) {
+            return capTextDec.decode(b.subarray(0, 32)).replace(/[\x00-\x1f\x7f]/g, '?');
+        }
+        const CAP_EAPOL_LLC = [0xAA, 0xAA, 0x03, 0x00, 0x00, 0x00, 0x88, 0x8E];
+        // rec: one whole capture record (15-byte header + payload). null = torn.
+        function capSummarize(rec) {
+            if (!rec || rec.length < 15) return null;
+            const capLen = rec[13] | (rec[14] << 8), radio = rec[0], ch = rec[9];
+            if (capLen > 256 || 15 + capLen > rec.length) return null;
+            if (radio === 1) { if (capLen < 7) return null; }
+            else if (radio === 0) { if (ch === 0 || ch > 177 || capLen < 10) return null; }
+            else return null;
+            const p = rec.subarray(15, 15 + capLen), n = capLen;
+            const out = { kind: 0, mac: '', bssid: '', ch, rssi: (rec[10] << 24) >> 24, ssid: '' };
+            if (radio === 1) {
+                out.kind = 15; out.mac = capMac(p, 0);
+                let name = null;
+                for (let i = 7; i + 1 < n;) {
+                    const l = p[i];
+                    if (l === 0 || i + 1 + l > n) break;
+                    const t = p[i + 1];
+                    if (t === 0x09 || (t === 0x08 && !name)) name = p.subarray(i + 2, i + 1 + l);
+                    i += 1 + l;
+                }
+                if (name) out.ssid = capText(name);
+                return out;
+            }
+            const type = (p[0] >> 2) & 3, sub = (p[0] >> 4) & 0xF;
+            if (type === 1) { out.kind = 12; out.mac = capMac(p, 4); return out; }
+            if (n < 24) return null;
+            const toDs = !!(p[1] & 1), fromDs = !!(p[1] & 2);
+            if (type === 2) {
+                if (sub === 4 || sub === 12) out.kind = 5;
+                else {
+                    const body = 24 + ((sub & 8) ? 2 : 0) + ((toDs && fromDs) ? 6 : 0);
+                    const eapol = !(p[1] & 0x40) && n >= body + 8 && CAP_EAPOL_LLC.every((v, j) => p[body + j] === v);
+                    out.kind = eapol ? 11 : (toDs && !fromDs) ? 3 : (fromDs && !toDs) ? 4 : 14;
+                }
+                if (fromDs && !toDs) { out.mac = capMac(p, 4); out.bssid = capMac(p, 10); }
+                else if (toDs && !fromDs) { out.mac = capMac(p, 10); out.bssid = capMac(p, 4); }
+                else { out.mac = capMac(p, 10); out.bssid = capMac(p, 16); }
+                return out;
+            }
+            if (type === 3) { out.kind = 14; out.mac = capMac(p, 10); out.bssid = capMac(p, 16); return out; }
+            out.kind = sub === 8 ? 0 : sub === 4 ? 1 : sub === 5 ? 2 : sub === 11 ? 6 : sub <= 3 ? 7
+                     : sub === 12 ? 8 : sub === 10 ? 9 : (sub === 13 || sub === 14) ? 10 : 13;
+            out.mac = capMac(p, 10); out.bssid = capMac(p, 16);
+            let i = (out.kind === 0 || out.kind === 2) ? 36 : out.kind === 1 ? 24 : n;
+            // An AP's channel is its own DS element (IE 3), not the tuned one (see capture_summary.h).
+            let gotSsid = false;
+            while (i + 2 <= n) {
+                const l = p[i + 1];
+                if (i + 2 + l > n) break;
+                if (p[i] === 0 && !gotSsid) {
+                    gotSsid = true;
+                    const b = p.subarray(i + 2, i + 2 + l);
+                    if (b.some(x => x)) out.ssid = capText(b);   // all-zero = hidden
+                } else if (p[i] === 3 && l === 1 && out.kind !== 1 && p[i + 2]) {
+                    out.ch = p[i + 2];
+                }
+                i += 2 + l;
+            }
+            return out;
+        }
+
+        // ---- Live capture model ----
+        // USB: every CAP: record is summarized here (exact). Card capture: the
+        // board's 1 Hz frame carries exact counts plus <= 5 sampled lines, so the
+        // tables are approximate (`sampled`). Memory only; cleared per capture.
+        const CAP_CAPS = { aps: 300, clients: 500, ble: 500 };
+        const CAP_TICKER = 40;
+        let liveCap = null;
+        let capLinkLost = false;   // card capture whose link dropped (see onDeviceDisconnected)
+        let capTickerTimer = null, capTableTimer = null;
+        function liveCapReset(file, sampled) {
+            capHoldAt = 0;
+            liveCap = { file: file || null, sampled: !!sampled, pkts: 0, bytes: 0, mix: [0, 0, 0, 0, 0],
+                        drops: 0, lock: 0, focus: '', aps: new Map(), clients: new Map(), ble: new Map(),
+                        ticker: [], rate: [], torn: 0, paints: 0 };
+        }
+        // Insert/refresh one row; when full, drop the row heard longest ago.
+        // ponytail: linear eviction scan, fine at 500 rows; a heap if caps grow.
+        function capRow(map, key, cap, make) {
+            let r = map.get(key);
+            if (!r) {
+                if (map.size >= cap) {
+                    let oldK = null, oldT = Infinity;
+                    for (const [k, v] of map) if (v.seen < oldT) { oldT = v.seen; oldK = k; }
+                    map.delete(oldK);
+                }
+                r = make();
+                map.set(key, r);
+            }
+            r.seen = Date.now();
+            return r;
+        }
+        const capGroup = m => !m || (parseInt(m.slice(0, 2), 16) & 1) === 1;
+        function capIngest(s, viaSample) {
+            if (!liveCap || !s) return;
+            if (!viaSample) { liveCap.pkts++; liveCap.mix[capMixBucket(s.kind)]++; }
+            liveCap.ticker.push(s);
+            if (liveCap.ticker.length > CAP_TICKER) liveCap.ticker.shift();
+            const k = s.kind;
+            if (k === 15) {
+                const r = capRow(liveCap.ble, s.mac, CAP_CAPS.ble, () => ({ mac: s.mac, name: '', pwr: 0, adv: 0 }));
+                r.pwr = s.rssi; r.adv++;
+                if (s.ssid) r.name = s.ssid;
+            } else if ((k === 0 || k === 2) && s.bssid) {
+                const r = capRow(liveCap.aps, s.bssid, CAP_CAPS.aps, () => ({ bssid: s.bssid, ch: 0, pwr: 0, bcn: 0, data: 0, essid: '' }));
+                r.ch = s.ch; r.pwr = s.rssi; r.bcn++;
+                if (s.ssid) r.essid = s.ssid;
+            }
+            const isData = k === 3 || k === 4 || k === 5 || k === 11 || k === 14;
+            if (isData && s.bssid) { const ap = liveCap.aps.get(s.bssid); if (ap) ap.data++; }
+            if ((isData && k !== 14) || k === 1) {
+                if (capGroup(s.mac)) return;   // broadcast/multicast is not a station
+                const r = capRow(liveCap.clients, s.mac, CAP_CAPS.clients, () => ({ mac: s.mac, ap: '', ch: 0, pwr: 0, pkts: 0, probes: [] }));
+                // A FromDS frame's RSSI is the AP's, not the station's: let it link the
+                // station to its AP, never set its PWR (or you'd walk to the router).
+                if (k !== 4) { r.pwr = s.rssi; r.pkts++; r.ch = s.ch; }
+                if (k !== 1 && s.bssid && !capGroup(s.bssid)) r.ap = s.bssid;
+                if (k === 1 && s.ssid && r.probes.indexOf(s.ssid) < 0 && r.probes.length < 5) r.probes.push(s.ssid);
+            }
+            if (!viaSample) capSchedulePaint();
+        }
+        function capIngestUsbLine(b64) {
+            if (!liveCap) return;
+            liveCap.bytes += b64.length + 1;   // the line as the file gets it
+            let s = null;
+            try { s = capSummarize(unb64(b64)); } catch (e) {}
+            if (!s) { liveCap.torn++; return; }
+            capIngest(s, false);
+        }
+        function capApplyCardFrame(cap) {
+            if (!liveCap) return;
+            liveCap.pkts = (cap.wifi || 0) + (cap.ble || 0);
+            if (typeof cap.bytes === 'number') liveCap.bytes = cap.bytes;
+            if (Array.isArray(cap.k) && cap.k.length === 5) liveCap.mix = cap.k.slice();
+            liveCap.drops = cap.drops || 0;
+            liveCap.lock = cap.lock || 0;
+            if (typeof cap.focus === 'string') liveCap.focus = cap.focus;
+            for (const r of (cap.s || [])) {
+                if (!Array.isArray(r) || r.length < 6 || !(r[0] >= 0 && r[0] < CAP_KINDS.length)) continue;
+                capIngest({ kind: r[0], mac: String(r[1]), bssid: String(r[2]), ch: +r[3], rssi: +r[4], ssid: String(r[5]) }, true);
+            }
+            capSchedulePaint();
+        }
+        // Packets per second over the last ~second (sampled at paint time).
+        function capRate() {
+            if (!liveCap) return 0;
+            const now = Date.now(), r = liveCap.rate;
+            r.push([now, liveCap.pkts]);
+            while (r.length > 2 && now - r[1][0] >= 1000) r.shift();
+            if (r.length > 6) r.shift();
+            const dt = (now - r[0][0]) / 1000;
+            return dt > 0 ? Math.round((liveCap.pkts - r[0][1]) / dt) : 0;
+        }
+        // Never paint per record: the ticker at most every 250 ms, the rest
+        // once a second. Timers, not rAF (rAF stops on a hidden page).
+        function capSchedulePaint() {
+            if (!capTickerTimer) capTickerTimer = setTimeout(() => { capTickerTimer = null; capPaintLive(false); }, 250);
+            if (!capTableTimer) capTableTimer = setTimeout(() => { capTableTimer = null; capPaintLive(true); }, 1000);
+        }
+        const capSize = n => n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.round(n / 1024) + ' KB';
+        function capFocusHit(mac, bssid) { const f = liveCap.focus; return !f || mac === f || bssid === f; }
+        // One ticker line: our tag, who, channel, signal, name. Deliberately no
+        // sequence number and no timestamp column (design doc: keep distance).
+        function capTickerLine(t) {
+            const tag = CAP_KINDS[t.kind] || '?';
+            const name = t.ssid ? ' "' + t.ssid + '"' : '';
+            const ap = t.bssid && liveCap && liveCap.aps.get(t.bssid);
+            const ch = t.kind === 15 ? 0 : (ap && ap.ch) || t.ch;   // a client's channel is its AP's
+            // No focus highlight: focus already filters the feed to that device.
+            return '<div class="tk tk-' + CAP_MIX[capMixBucket(t.kind)] +
+                '" data-mac="' + esc(t.mac || '') + '"' + (ch ? ' data-ch="' + ch + '"' : '') + '>' +
+                esc(tag.padEnd(8) + ' ' + (t.mac || '-').padEnd(17) + ' ' + String(t.ch || '').padStart(3) + ' ' +
+                    String(t.rssi).padStart(4) + name) + '</div>';
+        }
+        // A finger is down on the live screen: hold table repaints, or the row
+        // or tab it pressed is replaced before the click lands.
+        // A long-press fires contextmenu and no click, so the hold also ends
+        // shortly after pointerup and can never outlive CAP_HOLD_MAX_MS.
+        const CAP_HOLD_MAX_MS = 1500;
+        let capHoldAt = 0;
+        function capPaintLive(tables) {
+            if (!liveCap) return;
+            if (capHoldAt && Date.now() - capHoldAt < CAP_HOLD_MAX_MS) { capSchedulePaint(); return; }
+            capHoldAt = 0;
+            liveCap.paints++;
+            const L = liveCap, $ = id => document.getElementById(id);
+            const tk = $('cap-ticker');
+            if (tk) tk.innerHTML = L.ticker.filter(t => capFocusHit(t.mac, t.bssid)).map(capTickerLine).join('');
+            if (!tables) return;
+            const set = (id, v) => { const e = $(id); if (e) e.textContent = v; };
+            set('cap-pkts', L.pkts.toLocaleString());
+            set('cap-size', capSize(L.bytes));
+            set('cap-rate', capRate() + '/s');
+            const d = $('cap-drops');
+            if (d) { d.textContent = L.drops; d.style.color = L.drops > 0 ? 'var(--accent-red)' : ''; }
+            const tot = L.mix.reduce((a, b) => a + b, 0);
+            const mx = $('cap-mix');
+            if (mx) mx.innerHTML = tot ? L.mix.map((v, i) => v ? '<i class="mix-' + CAP_MIX[i] + '" style="flex:' + v + '"></i>' : '').join('') : '';
+            set('cap-mix-legend', tot ? L.mix.map((v, i) => CAP_MIX[i] + ' ' + Math.round(100 * v / tot) + '%').join(' · ') : '');
+            const ap = L.focus && L.aps.get(L.focus);
+            const st = $('cap-state');
+            if (st) st.innerHTML = (!L.lock && !L.focus) ? '<span class="cap-chip on">Everything</span>'
+                : (L.lock ? '<button class="cap-chip on" data-capclear="lock">ch ' + L.lock + ' · only</button>' : '') +
+                  (L.focus ? '<button class="cap-chip on" data-capclear="focus">focus: ' + esc(ap && ap.essid ? ap.essid : L.focus) + '</button>' : '');
+            const sm = $('cap-sampled');
+            if (sm) sm.hidden = !L.sampled;
+            const ll = $('cap-linklost');
+            if (ll) ll.hidden = !capLinkLost;
+            const plural = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
+            set('cap-counts', plural(L.aps.size, 'AP') + ' · ' + plural(L.clients.size, 'client') + ' · ' + L.ble.size + ' BLE');
+        }
+        // Focus: a view filter (the file keeps everything). On a card capture
+        // the board is told too, so its 5 sampled lines come from that device.
+        function capSetFocus(mac) {
+            if (!liveCap) return;
+            liveCap.focus = liveCap.focus === mac ? '' : mac;
+            if (capToSd) sendCommand({ raw: 'CMD:CAP:FOCUS:' + liveCap.focus });
+            capPaintLive(true); capPaintLive(false);
+        }
+        // Lock: the board parks its hopper. The chip paints only from the echo.
+        function capLockRow(tr) {
+            const ch = tr && tr.dataset ? +tr.dataset.ch : 0;
+            if (!ch) { showToast('No channel known for that one yet', '✕'); return; }
+            sendCommand({ raw: 'CMD:CAP:CH:' + ch });
+            showToast('Locking to channel ' + ch + '…', '◉');
+        }
+        {
+            let lpTimer = null, lpFired = false, lpX = 0, lpY = 0;
+            const inLive = e => e.target && e.target.closest && e.target.closest('#cap-running');
+            document.addEventListener('pointerdown', e => {
+                capHoldAt = inLive(e) ? Date.now() : 0;
+                const tr = inLive(e) && e.target.closest('.tk[data-ch]');
+                lpFired = false;
+                if (!tr) return;
+                lpX = e.clientX; lpY = e.clientY;
+                lpTimer = setTimeout(() => { lpFired = true; lpTimer = null; capLockRow(tr); }, 500);
+            });
+            const cancel = () => { clearTimeout(lpTimer); lpTimer = null; };
+            // The click (if any) lands before this timer, still under the hold.
+            document.addEventListener('pointerup', () => { cancel(); setTimeout(() => { capHoldAt = 0; }, 300); });
+            document.addEventListener('pointercancel', () => { cancel(); capHoldAt = 0; });
+            document.addEventListener('pointermove', e => { if (lpTimer && Math.hypot(e.clientX - lpX, e.clientY - lpY) > 10) cancel(); });
+            document.addEventListener('contextmenu', e => { if (inLive(e) && e.target.closest('.tk[data-mac]')) e.preventDefault(); });
+            document.addEventListener('click', e => {
+                capHoldAt = 0;
+                if (!inLive(e)) return;
+                if (lpFired) { lpFired = false; return; }   // the long-press already acted
+                const c = e.target.closest('[data-capclear]');
+                if (c) {
+                    if (c.dataset.capclear === 'lock') sendCommand({ raw: 'CMD:CAP:CH:0' });
+                    else capSetFocus(liveCap ? liveCap.focus : '');
+                    return;
+                }
+                const tr = e.target.closest('.tk[data-mac]');
+                if (tr && tr.dataset.mac) capSetFocus(tr.dataset.mac);
+            });
+        }
+
         function analyzeCaptureText(text) {
             const FLOCK = [0x50, 0x6f, 0x9a, 0x16, 0x03, 0x01, 0x03];
             let wifi = 0, ble = 0, strongest = null, n = 0;
@@ -2841,7 +3258,7 @@
         // ---- The Survey tab (investigation workflow) ----
         // openFinder/closeFinder keep their names: they are what the capture
         // flow and the onclicks already call, and they now just move tabs.
-        function openFinder() { showTab('survey'); }
+        function openFinder() { showTab('capture'); }
         function closeFinder() { showTab('sweep'); }
         // Every capture on the phone is a survey. The list reads the .sscap files
         // themselves, so viewing needs no PIN and keeps no second history.
@@ -2860,39 +3277,30 @@
             const m = name.match(/(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})/);
             return m ? new Date(+m[1], m[2] - 1, +m[3], +m[4], +m[5], +m[6]).toLocaleString() : name;
         }
+        // Two lists from one store: past captures (with how many photos were
+        // logged against each) on the Capture tab, every logged find on Survey.
         async function renderFinds() {
+            const capsEl = document.getElementById('caps-list');
             const el = document.getElementById('finds-list');
-            const cnt = document.getElementById('finds-count');
-            if (!el) return;
             const surveys = await listSurveys();
-            if (cnt) cnt.textContent = surveys.length;
+            const setCount = (id, n) => { const c = document.getElementById(id); if (c) c.textContent = n; };
+            setCount('caps-count', surveys.length);
+            setCount('finds-count', findsCache.length);
             const byCap = {};
-            findsCache.forEach((f, i) => { (byCap[f.capture] = byCap[f.capture] || []).push(i); });
-            const photoLine = i => {
-                const f = findsCache[i];
-                const loc = f.lat != null ? f.lat.toFixed(5) + ', ' + f.lng.toFixed(5) + ' · ±' + Math.round(f.acc) + 'm' : ico('alert') + ' no location yet';
-                return '<div class="scope-sub">' + ico('camera') + ' ' + loc + ' · <a href="#" onclick="event.stopPropagation();deleteFind(' + i + ');return false">remove</a></div>';
-            };
-            let html = legacyStoreExists() ? LEGACY_NOTE : '';
-            html += surveys.map(s => {
-                const mine = byCap[s.name] || [];
-                return '<div class="scope-row" style="border-left:4px solid var(--accent-cyan)">' +
+            findsCache.forEach(f => { byCap[f.capture] = (byCap[f.capture] || 0) + 1; });
+            if (capsEl) capsEl.innerHTML = surveys.length ? surveys.map(s =>
+                '<div class="scope-row" style="border-left:4px solid var(--accent-cyan)">' +
                     '<div class="scope-main" data-survey="' + esc(s.name) + '" style="cursor:pointer">' +
-                        '<div class="scope-title">' + ico('antenna') + ' ' + esc(surveyWhen(s.name)) + (mine.length ? ' · ' + ico('camera') + ' ' + mine.length : '') + '</div>' +
+                        '<div class="scope-title">' + ico('antenna') + ' ' + esc(surveyWhen(s.name)) + (byCap[s.name] ? ' · ' + ico('camera') + ' ' + byCap[s.name] : '') + '</div>' +
                         '<div class="scope-sub">' + (s.size ? Math.round(s.size / 1024) + ' KB · ' : '') + 'tap to analyze</div>' +
-                        mine.map(photoLine).join('') +
                     '</div>' +
-                    '<button class="scope-del" data-del-survey="' + esc(s.name) + '" aria-label="Delete survey">✕</button>' +
-                '</div>';
-            }).join('');
-            // Logged photos whose capture is gone (deleted, or logged without one).
-            const orphans = findsCache.map((f, i) => i).filter(i => !surveys.some(s => s.name === findsCache[i].capture));
-            if (!surveys.length && !orphans.length) {
-                el.innerHTML = html + '<div class="scope-empty">No surveys yet. Capture an environment above.</div>';
-                return;
-            }
-            el.innerHTML = html + orphans.map(i => findsCache[i]).map((f, k) => {
-                const i = orphans[k];
+                    '<button class="scope-del" data-del-survey="' + esc(s.name) + '" aria-label="Delete capture">✕</button>' +
+                '</div>').join('')
+                : '<div class="scope-empty">No captures yet. Start one above.</div>';
+            if (!el) return;
+            const html = legacyStoreExists() ? LEGACY_NOTE : '';
+            if (!findsCache.length) { el.innerHTML = html + '<div class="scope-empty">No finds yet. Log a device from the Capture tab.</div>'; return; }
+            el.innerHTML = html + findsCache.map((f, i) => {
                 const cat = categoryOf(f.category);
                 const loc = (f.lat != null)
                     ? (f.lat.toFixed(5) + ', ' + f.lng.toFixed(5) + ' · ±' + Math.round(f.acc) + 'm')
@@ -2907,7 +3315,7 @@
                     '</div>' +
                     '<button class="scope-del" onclick="deleteFind(' + i + ')">✕</button>' +
                 '</div>';
-            }).join('');
+            }).reverse().join('');
         }
         // Reopen a saved survey: analyze it again and show the finished-capture
         // panel, so Log this device attaches the photo to THIS capture.
@@ -3801,7 +4209,7 @@
             const el = document.getElementById('sd-status');
             if (typeof state !== 'number') { sdState = null; if (el) el.textContent = 'Card not reported by this firmware'; return; }
             sdState = state; sdFree = typeof free === 'number' ? free : null;
-            if (currentTab === 'survey' && !capturing) paintCapture();
+            if (currentTab === 'capture' && !capturing) paintCapture();
             if (!el) return;
             const gb = sdFree !== null ? (sdFree / 1024).toFixed(1) + ' GB free' : '';
             // A card pushed in while the board is powered often does not answer
@@ -3964,7 +4372,7 @@
                 });
             } catch (e) { showToast('Could not save ' + out, '✕'); return; }
             showToast('Saved ' + out, '✓');
-            if (sdKind(name) === 'Capture') renderFinds();   // appears in the Survey list
+            if (sdKind(name) === 'Capture') renderFinds();   // appears in the Captures list
         }
 
         function saveIdentity() {
@@ -4514,6 +4922,7 @@
                 // requestConfig() owns its own delay and retries -- the first
                 // attempt waits for the NUS notify subscription to come up.
                 requestConfig();
+                capArmResume();   // a card capture we lost the link to: wait for its frames
                 setHostKeepalive(type === 'USB' || type === 'SERIAL');
             } else {
                 setHostKeepalive(false);
@@ -5205,9 +5614,13 @@
             // countdown no frame would ever move.
             // A card capture carries on without the link: the board is writing
             // it, not the phone. capAbort's card branch ends only the app's view.
-            if (capturing) capAbort(capToSd
-                ? 'Link lost — the board keeps capturing to the card. Download it from Settings › Recording › SD card when it\'s done.'
-                : 'Board disconnected — capture stopped, partial file kept', false);
+            // The app tells you to walk away from a card capture, so keep its
+            // view (and tables) and resume when the board's frames come back.
+            if (capturing && capToSd) {
+                capLinkLost = true;
+                clearTimeout(capAckTimer); capAckTimer = null;   // no stall alarm while away
+                capPaintLive(true);
+            } else if (capturing) capAbort('Board disconnected — capture stopped, partial file kept', false);
             clearLiveState();
             dropSightingFixes();
             updateConnectionUI(false);
@@ -5226,6 +5639,8 @@
         // about recording" set), because a flapping BLE link would otherwise
         // re-prompt for consent on every reconnect.
         function clearLiveState() {
+            const ras = document.getElementById('row-act-modal');
+            if (ras) ras.classList.remove('active');   // its row is gone with liveMatches
             lockCh = 0; paintLock();
             // A readback in flight will never complete once the link is gone --
             // fail it now rather than leave the promise hanging and lock out the
@@ -5329,6 +5744,14 @@
         // Exposed so node can exercise the crypto round-trip and category map
         // without a browser. Guarded because window === global under node.
         if (typeof window !== 'undefined') {
+            // Capture internals for selftest.js (the live-capture checks live there).
+            window.__signalsweepDisconnect = why => onDeviceDisconnected(why);
+            window.__capT = () => ({ capClock, capHold: v => { capHoldAt = v === true ? Date.now() : (typeof v === 'number' ? v : 0); }, setSend: f => { const o = sendCommand; sendCommand = f; return o; }, capLockChannels, capSetTarget, capTarget: () => capTarget, capAckArmed: () => capAckTimer !== null,
+                                     capClearAck: () => { clearTimeout(capAckTimer); capAckTimer = null; }, capOnFrame, capArmResume, capturing: () => capturing, capSdFile: () => capSdFile,
+                                     capLinkLost: () => capLinkLost, setLinkLost: v => { capLinkLost = v; },
+                                     setCap: (c, sd) => { capturing = c; capToSd = sd; if (!c) liveCap = null; },
+                                     capSetFocus, capSummarize, CAP_KINDS, CAP_MIX, capMixBucket, liveCapReset, capIngest,
+                                     capIngestUsbLine, capApplyCardFrame, capRate, capPaintLive, liveCap: () => liveCap });
             window.__signalsweepSelfTest = async function () {
                 const results = {};
                 // Signatures page: effective strength shown for every rule,

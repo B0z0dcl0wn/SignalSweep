@@ -6,7 +6,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 CXX="${CXX:-g++}"
 dir="$(mktemp -d)"
-for t in attack_detectors_test axon_checks_test led_brightness_test; do
+for t in attack_detectors_test axon_checks_test led_brightness_test capture_summary_test; do
     "$CXX" -std=c++17 -Wall -Wextra -O1 "$t.cpp" -o "$dir/$t"
     "$dir/$t"
 done

@@ -17,6 +17,16 @@ void requestCapture(uint32_t durationSecs, bool toSd);
 /** @brief Request an in-progress capture to stop early and resume the detector. */
 void stopCapture();
 
+/**
+ * @brief Lock this capture's Wi-Fi hopper to one channel (0 = hop again). Router
+ * safe: validates against the capture's hop list, stores, replies {"cap":{"lock":N}}
+ * or {"cap":{"lockerr":"not capturing"|"bad channel"}}. Never persisted.
+ */
+void captureSetLock(uint8_t ch);
+
+/** @brief Steer a card capture's sampled lines to one MAC/BSSID ("" or bad text clears). */
+void captureSetFocus(const char* mac);
+
 /** @brief True while a capture is running. */
 bool isCapturing();
 

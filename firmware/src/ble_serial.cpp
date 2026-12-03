@@ -1039,6 +1039,11 @@ void processIncomingCommand(const String& rawCommand) {
             requestCapture((uint32_t)rest.toInt(), toSd);
         } else if (rawStr == "CMD:CAP:STOP") {
             stopCapture();
+        } else if (rawStr.startsWith("CMD:CAP:CH:")) {
+            long ch = rawStr.substring(11).toInt();                  // 11 = len("CMD:CAP:CH:")
+            captureSetLock(ch < 0 || ch > 255 ? 255 : (uint8_t)ch);  // 255 is never legal: "bad channel"
+        } else if (rawStr.startsWith("CMD:CAP:FOCUS:")) {
+            captureSetFocus(rawStr.c_str() + 14);                    // 14 = len("CMD:CAP:FOCUS:")
         } else if (rawStr == "CMD:LOG:ON") {
             setAlertLogEnabled(true);
             sendConfigReply();

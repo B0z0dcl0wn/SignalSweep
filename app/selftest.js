@@ -44,7 +44,7 @@ import { spawnSync } from 'node:child_process';
         console.log('FAIL: firmware/test/run.sh:\n' + (cxx.stdout || '') + (cxx.stderr || ''));
         process.exit(1);
     } else {
-        console.log('[signalsweep self-test] attack_detectors + axon_checks + led_brightness host tests: ok');
+        console.log('[signalsweep self-test] attack_detectors + axon_checks + led_brightness + capture_summary host tests: ok');
     }
 }
 
@@ -641,7 +641,9 @@ if (!/sendCommand\(\{ raw: 'CMD:CAP:START:' \+ capReqSecs \+ \(capToSd \? ':SD' 
 if (!/function handleCapStat\(cap\) \{\s*(\/\/[^\n]*\n\s*)*if \(!capturing\) return;\s*clearTimeout\(capAckTimer\)/.test(appSrc)) usbFail.push('cap frames no longer disarm the watchdog');
 // A board that reboots mid-capture goes silent; the app froze on its timer until force-quit.
 if (!/if \(!cap\.done\) capAckTimer = setTimeout\([\s\S]{0,300}?capAbort\([\s\S]{0,300}?CAP_STALL_MS\)/.test(appSrc)) usbFail.push('capture stall watchdog gone (frozen timer on a board reboot)');
-if (!/function onDeviceDisconnected\(why\)[\s\S]{0,1200}?if \(capturing\) capAbort\(/.test(appSrc)) usbFail.push('disconnect no longer ends a running capture');
+// A phone-file (USB) capture ends on disconnect; a card capture keeps its view
+// and resumes on reconnect (user decision 2026-12-02, capOnFrame/capArmResume).
+if (!/function onDeviceDisconnected\(why\)[\s\S]{0,1500}?if \(capturing && capToSd\) \{\s*capLinkLost = true;[\s\S]{0,300}?\} else if \(capturing\) capAbort\(/.test(appSrc)) usbFail.push('disconnect no longer ends a running USB capture / keeps a card one');
 // Back used to exitApp(): the page died, the BLE link and USB port did not, and
 // the reopened app could not re-adopt them (reconcile queried before initialize).
 if (/addListener\('backButton'[^\n]*exitApp/.test(appSrc)) usbFail.push('back button finishes the Activity again (exitApp)');
@@ -1088,6 +1090,8 @@ for (const want of ['"3081"', '"3082"', '"3083"', '"flipper"', '"Pineapple_"', '
         regFail.push('0x034D squatter (IDO watch) is no longer dropped in matchDeviceAgainstRule()');
     if (!/axon_checks_test/.test(readFileSync(new URL('../firmware/test/run.sh', import.meta.url), 'utf8')))
         regFail.push('firmware/test/run.sh no longer runs axon_checks_test');
+    if (!/capture_summary_test/.test(readFileSync(new URL('../firmware/test/run.sh', import.meta.url), 'utf8')))
+        regFail.push('firmware/test/run.sh no longer runs capture_summary_test');
     // fe6c: the bare UUID lists (60); only a serial in its service data beeps,
     // and AxonCadabra's replayed serial never counts as Axon.
     for (const call of ruleCalls.match(/addRule\([^;]*"fe6c"[^;]*\);/gi) || [])
@@ -1279,6 +1283,322 @@ console.log('[signalsweep self-test] attack-gear rules gated by the Attack toggl
     if (bad.length) { console.log('FAIL: no-PIN store:', bad); process.exit(1); }
     console.log('[signalsweep self-test] no-PIN store guards: ok');
 }
+
+// ---------------------------------------------------------------------------
+// Site Survey live capture (docs/plans/2026-12-02-site-survey-live-capture-*).
+// app.js exposes its capture internals through window.__capT() (selftest only).
+const capFail = [];
+const capT = () => global.__capT();
+const hexBytes = h => Uint8Array.from(h.match(/../g).map(x => parseInt(x, 16)));
+const capGoldenRows = readFileSync(new URL('../firmware/test/capture_golden.txt', import.meta.url), 'utf8')
+    .split(/\r?\n/).filter(l => l && l[0] !== '#').map(l => {
+        const c = l.split(' | ');
+        return { rec: hexBytes(c[0]), kind: c[1].trim(), mac: c[2].trim(), bssid: c[3].trim(),
+                 ch: +c[4], rssi: +c[5], ssid: c.slice(6).join(' | ') };
+    });
+// capGolden: the app summarizer reads every golden record exactly as the board's does.
+if (typeof global.__capT !== 'function') capFail.push('capGolden: window.__capT missing');
+else {
+    const { capSummarize, CAP_KINDS } = capT();
+    capGoldenRows.forEach((r, i) => {
+        const s = capSummarize(r.rec);
+        if (r.kind === 'TORN') { if (s !== null) capFail.push('capGolden row ' + i + ': expected TORN'); return; }
+        if (!s || CAP_KINDS[s.kind] !== r.kind || s.mac !== r.mac || s.bssid !== r.bssid ||
+            s.ch !== r.ch || s.rssi !== r.rssi || s.ssid !== r.ssid)
+            capFail.push('capGolden row ' + i + ' (' + r.kind + '): ' + JSON.stringify(s));
+    });
+    if (capGoldenRows.length !== 18) capFail.push('capGolden: expected 18 rows, got ' + capGoldenRows.length);
+    // capKindsOrder: CAP_KINDS indexes by the firmware's CapKind numbers.
+    const hdrSrc = readFileSync(new URL('../firmware/src/capture_summary.h', import.meta.url), 'utf8');
+    const en = ((hdrSrc.match(/enum CapKind[^{]*\{([\s\S]*?)\}/) || [])[1] || '').split(',').map(x => x.trim()).filter(Boolean);
+    if (en.indexOf('CK_COUNT') !== CAP_KINDS.length || en.indexOf('CK_BLE') !== CAP_KINDS.indexOf('BLE ADV') ||
+        en.indexOf('CK_EAPOL') !== CAP_KINDS.indexOf('EAPOL'))
+        capFail.push('capKindsOrder: CAP_KINDS out of step with enum CapKind');
+    // capTagsOurs: our own tag words, never the "MGMT/BEACON" style.
+    if (CAP_KINDS.some(k => k.indexOf('/') >= 0)) capFail.push('capTagsOurs: a tag contains "/"');
+}
+// capLockWire: lock/focus commands exist, lock problems never use `error`
+// (handleCapStat treats cap.error as a dead capture), the lock is never
+// persisted, and card frames carry what the live screen reads.
+{
+    const capSrc = readFileSync(new URL('../firmware/src/mode_capture.cpp', import.meta.url), 'utf8');
+    const bsSrc2 = readFileSync(new URL('../firmware/src/ble_serial.cpp', import.meta.url), 'utf8');
+    if (!/CMD:CAP:CH:/.test(bsSrc2) || !/CMD:CAP:FOCUS:/.test(bsSrc2)) capFail.push('capLockWire: router lacks CMD:CAP:CH / CMD:CAP:FOCUS');
+    if (!/\\"lockerr\\"/.test(capSrc)) capFail.push('capLockWire: no "lockerr" reply');
+    if (/lock[^\n]*\\"error\\"/.test(capSrc)) capFail.push('capLockWire: a lock reply uses "error"');
+    if (/Preferences|putUChar|nvs_set/.test(capSrc)) capFail.push('capLockWire: capture state persisted');
+    for (const f of ['\\"k\\":[', '\\"s\\":[', '\\"bytes\\":', '\\"file\\":', '\\"focus\\":', '\\"lock\\":'])
+        if (capSrc.indexOf(f) < 0) capFail.push('capLockWire: card frame lacks ' + f);
+}
+// Live model (Task 4): tables, caps, group addresses, card frames.
+if (typeof global.__capT === 'function' && typeof capT().liveCapReset === 'function') {
+    const T = capT();
+    const g = i => T.capSummarize(capGoldenRows[i].rec);
+    // capIngestTables: golden 0 beacon, 4 probe-resp, 5 ToDS data, 7 QoS null, 10 EAPOL, 12 BLE.
+    T.liveCapReset(null, false);
+    for (const i of [0, 4, 5, 7, 10, 12]) T.capIngest(g(i), false);
+    let L = T.liveCap();
+    const ap = L.aps.get('a4:2b:b0:11:9c:01');
+    if (!ap || ap.bcn !== 2 || ap.data < 2 || ap.essid !== 'HomeNet') capFail.push('capIngestTables: AP row ' + JSON.stringify(ap));
+    const cl = L.clients.get('3c:22:fb:0e:77:a1');
+    if (!cl || cl.ap !== 'a4:2b:b0:11:9c:01') capFail.push('capIngestTables: client row ' + JSON.stringify(cl));
+    const bl = L.ble.get('c8:4b:00:00:00:10');
+    if (!bl || bl.name !== 'Govee_H5075') capFail.push('capIngestTables: BLE row');
+    if (L.mix[0] !== 1 || L.mix[1] !== 1 || L.pkts !== 6) capFail.push('capIngestTables: mix/pkts ' + L.mix + ' ' + L.pkts);
+    // capNoGroupClients: FromDS to broadcast is not a client.
+    T.liveCapReset(null, false);
+    T.capIngest(g(6), false);
+    if (T.liveCap().clients.size !== 0) capFail.push('capNoGroupClients: broadcast became a client');
+    // capIngestCaps: bounded tables, no paint per record.
+    T.liveCapReset(null, false);
+    const base = T.capSummarize(capGoldenRows[0].rec), bb = T.capSummarize(capGoldenRows[12].rec);
+    for (let i = 0; i < 10000; i++) {
+        const m = '02:00:00:' + [i >> 16, (i >> 8) & 255, i & 255].map(x => x.toString(16).padStart(2, '0')).join(':');
+        T.capIngest({ ...base, mac: m, bssid: m }, false);
+        T.capIngest({ ...bb, mac: m }, false);
+    }
+    L = T.liveCap();
+    if (L.aps.size !== 300 || L.ble.size !== 500) capFail.push('capIngestCaps: aps ' + L.aps.size + ' ble ' + L.ble.size);
+    if (L.paints !== 0) capFail.push('capIngestCaps: painted ' + L.paints + ' times during ingest');
+    // capCardFrame: a card frame sets the exact tiles and feeds the sample.
+    T.liveCapReset('CAP00012.SSC', true);
+    T.capApplyCardFrame({ wifi: 10, ble: 2, bytes: 4096, k: [5, 2, 3, 0, 2], drops: 1, lock: 6, focus: '',
+                          s: [[0, 'a4:2b:b0:11:9c:01', 'a4:2b:b0:11:9c:01', 6, -58, 'HomeNet']] });
+    L = T.liveCap();
+    if (L.pkts !== 12 || L.bytes !== 4096 || L.mix.join() !== '5,2,3,0,2' || L.lock !== 6 || L.aps.size !== 1 || L.drops !== 1)
+        capFail.push('capCardFrame: ' + JSON.stringify({ pkts: L.pkts, bytes: L.bytes, mix: L.mix, lock: L.lock, aps: L.aps.size }));
+    // capUsbLine: a raw CAP: line counts its bytes and ingests; a torn one does not.
+    T.liveCapReset(null, false);
+    const b64line = Buffer.from(capGoldenRows[0].rec).toString('base64');
+    T.capIngestUsbLine(b64line);
+    T.capIngestUsbLine(Buffer.from(capGoldenRows[15].rec).toString('base64'));
+    L = T.liveCap();
+    const tornLine = Buffer.from(capGoldenRows[15].rec).toString('base64');
+    if (L.bytes !== b64line.length + 1 + tornLine.length + 1) capFail.push('capUsbLine: bytes ' + L.bytes);   // the file holds both
+    if (L.pkts !== 1 || L.torn !== 1 || L.aps.size !== 1) capFail.push('capUsbLine: pkts ' + L.pkts + ' torn ' + L.torn);
+} else capFail.push('capLiveModel: liveCapReset not exposed');
+// Live screen (Task 5).
+{
+    const fnSrc = name => { const m = appSrc.indexOf('function ' + name + '('); if (m < 0) return ''; const e = appSrc.indexOf('\n        }', m); return appSrc.slice(m, e + 10); };
+    // capRenderEscapes: hostile SSIDs / names render as text.
+    const T = capT();
+    const els = {};
+    const realGet = global.document.getElementById;
+    global.document.getElementById = id => (els[id] = els[id] || { id, innerHTML: '', textContent: '', style: {}, hidden: false,
+        dataset: {}, classList: { add: noop, remove: noop, toggle: noop } });
+    T.liveCapReset(null, false);
+    const evil = T.capSummarize(capGoldenRows[0].rec);
+    T.capIngest({ ...evil, ssid: '<img src=x onerror=alert(1)>' }, false);
+    T.capIngest({ ...T.capSummarize(capGoldenRows[12].rec), ssid: '"><b>' }, false);
+    T.capIngest({ ...T.capSummarize(capGoldenRows[3].rec), ssid: '<script>' }, false);
+    T.capPaintLive(true); T.capPaintLive(false);
+    const html = Object.values(els).map(e => e.innerHTML).join('\n');
+    if (/<img|"><b>|<script>/.test(html)) capFail.push('capRenderEscapes: raw markup');
+    if (html.indexOf('&lt;img') < 0) capFail.push('capRenderEscapes: AP name not shown');
+    const feed = (els['cap-ticker'] || {}).innerHTML || '';
+    if (feed.indexOf('BEACON') < 0) capFail.push('capRenderEscapes: feed empty');
+    // capFeedTargets (style A, 2026-12-02): every feed line is the tap target,
+    // carrying its MAC, and a Wi-Fi line its channel.
+    if (!/class="tk[^"]*" data-mac="[0-9a-f:]{17}" data-ch="6"/.test(feed)) capFail.push('capFeedTargets: beacon line has no data-mac/data-ch');
+    if (/data-ch="[^"]*">BLE/.test(feed)) capFail.push('capFeedTargets: a BLE line offers a channel lock');
+    if (!/\d+ APs? · \d+ clients? · \d+ BLE/.test((els['cap-counts'] || {}).textContent || '')) capFail.push('capFeedTargets: no AP/client/BLE count line');
+    global.document.getElementById = realGet;
+    // capDistanceRules: no text filter / checkboxes / Pause; our tags; no seq/time in the ticker.
+    const run = (htmlSrc.match(/<div id="cap-running"[\s\S]*?<div id="cap-done"/) || [''])[0];
+    if (!run) capFail.push('capDistanceRules: #cap-running not found');
+    if (/<input/i.test(run)) capFail.push('capDistanceRules: an <input> in the live screen');
+    if (/Pause/i.test(run)) capFail.push('capDistanceRules: a Pause control');
+    // capStyleA: the feed fills the screen; no tables, no tabs (user, 2026-12-02:
+    // the tables pushed the stations off screen).
+    if (/cap-table|cap-tabs/.test(run) || !/id="cap-counts"/.test(run)) capFail.push('capStyleA: tables/tabs still in the live screen');
+    // capScrollsToRun: starting a capture scrolls the page header away.
+    if (!/scrollIntoView/.test(fnSrc('paintCapture'))) capFail.push('capScrollsToRun: paintCapture never scrolls the live screen up');
+    const paint = fnSrc('capPaintLive') + fnSrc('capTickerLine');
+    if (!paint) capFail.push('capDistanceRules: capPaintLive not found');
+    if (/MGMT\/|\.ts\b|toFixed\(3\)|\.seq\b/.test(paint)) capFail.push('capDistanceRules: ticker carries a seq/time or MGMT/ tag');
+    // capLockNotOptimistic: long-press sends the lock; only the echo paints it.
+    const lk = fnSrc('capLockRow');
+    if (!/CMD:CAP:CH:/.test(lk) || /liveCap\.lock\s*=/.test(lk)) capFail.push('capLockNotOptimistic');
+    // capFocusSend: a card capture steers the board's sample.
+    if (!/CMD:CAP:FOCUS:/.test(fnSrc('capSetFocus'))) capFail.push('capFocusSend');
+    // capLockErr: a lock problem toasts, never ends the capture.
+    if (!/cap\.lockerr/.test(fnSrc('handleCapStat'))) capFail.push('capLockErr: handleCapStat ignores lockerr');
+}
+// capTab (user, 2026-12-02): captures are their own bottom-bar tab. Four tabs:
+// Sweep · Capture · Survey · Settings. The live screen and the list of past
+// captures live on Capture; finds, pins, the evidence export and Erase stay on Survey.
+{
+    const tabSrc = id => { const m = htmlSrc.indexOf('<main id="tab-' + id + '"'); return m < 0 ? '' : htmlSrc.slice(m, htmlSrc.indexOf('</main>', m)); };
+    const capTab = tabSrc('capture'), survTab = tabSrc('survey');
+    const order = [...htmlSrc.matchAll(/data-tab="(\w+)"/g)].map(m => m[1]).join(',');
+    if (order !== 'sweep,capture,survey,settings') capFail.push('capTab: tab bar is ' + order);
+    for (const id of ['cap-idle', 'cap-running', 'cap-done', 'caps-list']) if (capTab.indexOf('id="' + id + '"') < 0) capFail.push('capTab: #' + id + ' not on Capture');
+    for (const id of ['finds-list', 'pins-body']) if (survTab.indexOf('id="' + id + '"') < 0) capFail.push('capTab: #' + id + ' not on Survey');
+    if (/id="cap-running"|id="caps-list"/.test(survTab)) capFail.push('capTab: capture UI still on Survey');
+    const fn = name => { const m = appSrc.indexOf('function ' + name + '('); return m < 0 ? '' : appSrc.slice(m, appSrc.indexOf('\n        }', m)); };
+    if (!/showTab\('capture'\)/.test(fn('openFinder'))) capFail.push('capTab: openFinder does not open the Capture tab');
+    if (!/showTab\('survey'\)/.test(appSrc.slice(appSrc.indexOf('function openPins'), appSrc.indexOf('function openPins') + 60))) capFail.push('capTab: pins left Survey');
+    if (!/caps-list/.test(fn('renderFinds'))) capFail.push('capTab: renderFinds does not fill the Capture list');
+}
+// capPicker (user, 2026-12-02): what to capture is picked, not typed.
+// Long-press a Sweep row -> a sheet with Copy and Capture; Capture carries the
+// device (and a Wi-Fi channel) to the Capture tab. The Capture tab has no
+// duration presets (Stop ends it, an hour bounds a forgotten one) and a
+// Lock channel sheet. Everything else is "record everything".
+{
+    const fn = name => { const m = appSrc.indexOf('function ' + name + '('); return m < 0 ? '' : appSrc.slice(m, appSrc.indexOf('\n        }', m)); };
+    const T = capT();
+    // capRowSheet: the long-press opens the sheet; copying is one of its buttons.
+    const cm = appSrc.slice(appSrc.indexOf("document.addEventListener('contextmenu', (e) => {"), appSrc.indexOf('function rowAct('));
+    if (!/row-act-modal/.test(cm) || /clipboard/.test(cm)) capFail.push('capRowSheet: long-press still copies directly');
+    if (!/id="row-act-modal"/.test(htmlSrc) || !/rowAct\('copy'\)/.test(htmlSrc) || !/rowAct\('capture'\)/.test(htmlSrc)) capFail.push('capRowSheet: no Copy/Capture sheet');
+    // capNoPresets: no duration buttons; the request is the one-hour bound.
+    if (/cap-dur|pickCapDuration/.test(htmlSrc + appSrc)) capFail.push('capNoPresets: duration presets still present');
+    if (!/let capReqSecs = 3600;/.test(appSrc)) capFail.push('capNoPresets: capture is not bounded at an hour');
+    // capLockChannels: the sheet offers only what the board hops.
+    if (typeof T.capLockChannels !== 'function') capFail.push('capLockChannels: not exposed');
+    else {
+        const j = a => a.join(',');
+        if (j(T.capLockChannels(null)) !== '1,2,3,4,5,6,7,8,9,10,11') capFail.push('capLockChannels: S3 ' + j(T.capLockChannels(null)));
+        if (j(T.capLockChannels(0)) !== '1,2,3,4,5,6,7,8,9,10,11,36,40,44,48,149,153,157,161,165') capFail.push('capLockChannels: C5 both');
+        if (j(T.capLockChannels(1)) !== '1,2,3,4,5,6,7,8,9,10,11') capFail.push('capLockChannels: C5 2.4');
+        if (j(T.capLockChannels(2)) !== '36,40,44,48,149,153,157,161,165') capFail.push('capLockChannels: C5 5');
+    }
+    // capTargetApplied: a picked target becomes the focus (and the lock) once
+    // the board says the capture started; never before (a lock needs a capture).
+    if (typeof T.capSetTarget !== 'function') capFail.push('capTargetApplied: capSetTarget not exposed');
+    else {
+        const sent = [];
+        const realSend = T.setSend(c => sent.push(c.raw || JSON.stringify(c)));
+        T.setCap(false, false);
+        T.capSetTarget({ mac: 'a4:2b:b0:11:9c:01', ch: 6, label: 'HomeNet' });
+        // capStartSaysTarget: the Start button names what it will capture.
+        if (!/cap-start-btn[\s\S]{0,200}textContent/.test(fn('paintCapTarget'))) capFail.push('capStartSaysTarget: Start still reads "this environment" with a target set');
+        if (sent.length) capFail.push('capTargetApplied: sent before the capture started: ' + sent);
+        T.liveCapReset(null, true);
+        T.setCap(true, true);
+        T.capOnFrame({ started: true, secs: 3600, file: 'CAP00001.SSC' });
+        if (!T.liveCap() || T.liveCap().focus !== 'a4:2b:b0:11:9c:01') capFail.push('capTargetApplied: focus not set');
+        if (sent.indexOf('CMD:CAP:CH:6') < 0 || sent.indexOf('CMD:CAP:FOCUS:a4:2b:b0:11:9c:01') < 0) capFail.push('capTargetApplied: sent ' + sent);
+        if (T.capTarget()) capFail.push('capTargetApplied: target not consumed');
+        T.capClearAck(); T.setCap(false, false);
+        T.setSend(realSend);
+    }
+}
+// Resume a card capture after the link drops (Task 6).
+if (typeof capT().capOnFrame !== 'function') capFail.push('capResume: capOnFrame not exposed');
+else {
+    const T = capT();
+    const frame = file => ({ wifi: 5, ble: 1, remain: 50, drops: 0, file, lock: 0, focus: '', bytes: 100, k: [1, 1, 1, 1, 1], s: [] });
+    // capIgnoresStrangerUsb: a frame without `file` is not ours to adopt.
+    T.setCap(false, false);
+    T.capOnFrame({ wifi: 5, ble: 1, remain: 50, drops: 0, lock: 0 });
+    if (T.capturing()) capFail.push('capIgnoresStrangerUsb: adopted a frame with no file');
+    // capResumeAdopts: a card frame from a capture this page did not start.
+    T.setCap(false, false);
+    T.capOnFrame(frame('CAP00012.SSC'));
+    if (!T.capturing() || T.capSdFile() !== 'CAP00012.SSC' || !T.liveCap() || T.liveCap().file !== 'CAP00012.SSC')
+        capFail.push('capResumeAdopts');
+    // capResumeKeepsTables: the link drops, the view and its tables survive;
+    // the same file keeps them, a new file starts fresh.
+    T.capOnFrame({ ...frame('CAP00012.SSC'), s: [[0, 'a4:2b:b0:11:9c:01', 'a4:2b:b0:11:9c:01', 6, -58, 'HomeNet']] });
+    try { global.__signalsweepDisconnect('test'); } catch (e) { capFail.push('capResumeKeepsTables: disconnect threw ' + e.message); }
+    if (!T.capturing() || !T.capLinkLost() || T.liveCap().aps.size !== 1) capFail.push('capResumeKeepsTables: view lost on disconnect');
+    T.capOnFrame(frame('CAP00012.SSC'));
+    if (T.capLinkLost() || T.liveCap().aps.size !== 1) capFail.push('capResumeKeepsTables: same file reset the tables');
+    T.capOnFrame(frame('CAP00013.SSC'));
+    if (T.liveCap().aps.size !== 0 || T.liveCap().file !== 'CAP00013.SSC') capFail.push('capResumeKeepsTables: new file kept old tables');
+    // capResumeEndedAway: reconnect, no frame within 6 s -> the view ends.
+    T.setCap(true, true);
+    T.setLinkLost(true);
+    const realST = global.setTimeout; let pending = null, delay = 0;
+    global.setTimeout = (fn, ms) => { if (ms >= 6000) { pending = fn; delay = ms; return 1; } return realST(fn, ms); };
+    T.capArmResume();
+    global.setTimeout = realST;
+    if (!pending || delay !== 6000) capFail.push('capResumeEndedAway: no 6 s timer armed');
+    else {
+        // capEndedAwayHonest: the final counts never reached the phone, so the
+        // summary must not present the pre-drop count as the result.
+        const els = {}, realGet = global.document.getElementById;
+        global.document.getElementById = id => (els[id] = els[id] || { id, innerHTML: '', textContent: '', style: {}, hidden: false,
+            dataset: {}, classList: { add: noop, remove: noop, toggle: noop } });
+        try { pending(); } catch (e) {}
+        global.document.getElementById = realGet;
+        if (T.capturing()) capFail.push('capResumeEndedAway: still capturing after 6 s of silence');
+        const sum = (els['cap-summary'] || {}).textContent || '';
+        if (!/while (this phone was|you were) (away|disconnected)/.test(sum) || /\d+ packets/.test(sum)) capFail.push('capEndedAwayHonest: ' + JSON.stringify(sum));
+    }
+    T.setCap(false, false); T.setLinkLost(false);
+}
+// Final-review fixes.
+{
+    const T = capT();
+    // capClientPwrNotAp: a FromDS frame's RSSI is the AP's; it must not set the station's PWR.
+    T.liveCapReset(null, false);
+    T.capIngest({ kind: 3, mac: '3c:22:fb:0e:77:a1', bssid: 'a4:2b:b0:11:9c:01', ch: 6, rssi: -70, ssid: '' }, false);
+    T.capIngest({ kind: 4, mac: '3c:22:fb:0e:77:a1', bssid: 'a4:2b:b0:11:9c:01', ch: 6, rssi: -40, ssid: '' }, false);
+    const c = T.liveCap().clients.get('3c:22:fb:0e:77:a1');
+    if (!c || c.pwr !== -70) capFail.push('capClientPwrNotAp: client PWR ' + (c && c.pwr));
+    // capHoldUnderFinger: no table repaint while a finger is down on the live screen.
+    T.capHold(true);
+    const before = T.liveCap().paints;
+    T.capPaintLive(true);
+    if (T.liveCap().paints !== before) capFail.push('capHoldUnderFinger: repainted the table under a finger');
+    T.capHold(false);
+    T.capPaintLive(true);
+    if (T.liveCap().paints !== before + 1) capFail.push('capHoldUnderFinger: never repainted after release');
+    T.capHold(true);
+    T.capPaintLive(false);
+    if (T.liveCap().paints !== before + 1) capFail.push('capHoldUnderFinger: the feed moved under a finger');
+    T.capHold(false);
+    // capHoldExpires (review 2): a long-press fires contextmenu and no click, so
+    // a hold must never outlive ~1.5 s, and a new capture starts unheld.
+    T.capHold(Date.now() - 2000);
+    const p0 = T.liveCap().paints;
+    T.capPaintLive(true);
+    if (T.liveCap().paints !== p0 + 1) capFail.push('capHoldExpires: a 2 s old hold still froze the screen');
+    T.capHold(true);
+    T.liveCapReset(null, false);
+    T.capPaintLive(true);
+    if (T.liveCap().paints !== 1) capFail.push('capHoldExpires: a new capture started held');
+    T.capHold(false);
+    if (!/pointerup[\s\S]{0,120}capHoldAt = 0/.test(appSrc)) capFail.push('capHoldExpires: pointerup never releases the hold');
+    // capElapsedFromStart (review 2): elapsed counts from the started ack, not
+    // from an assumed 3600 s request; an adopted capture shows remaining time.
+    if (typeof T.capClock !== 'function') capFail.push('capElapsedFromStart: capClock not exposed');
+    else {
+        if (T.capClock(Date.now() - 65000, 3500) !== '1:05') capFail.push('capElapsedFromStart: started 65 s ago -> ' + T.capClock(Date.now() - 65000, 3500));
+        if (T.capClock(null, 240) !== '4:00 left') capFail.push('capElapsedFromStart: adopted -> ' + T.capClock(null, 240));
+    }
+    // capTargetWithoutStarted (review 2): a dropped `started` notification must
+    // not lose the target; the first counter frame applies it.
+    {
+        const sent = [];
+        const realSend = T.setSend(c => sent.push(c.raw || JSON.stringify(c)));
+        T.setCap(false, false);
+        T.capSetTarget({ mac: 'a4:2b:b0:11:9c:01', ch: 6, label: 'HomeNet' });
+        T.liveCapReset(null, true);
+        T.setCap(true, true);
+        T.capOnFrame({ wifi: 5, ble: 1, remain: 3590, drops: 0, lock: 0, file: 'CAP00002.SSC', bytes: 10, k: [1, 0, 0, 0, 0], s: [] });
+        if (sent.indexOf('CMD:CAP:CH:6') < 0 || T.capTarget()) capFail.push('capTargetWithoutStarted: ' + sent);
+        T.capClearAck(); T.setCap(false, false); T.setSend(realSend);
+    }
+    // capTargetLabel (review 2): a nameless row does not print its MAC twice.
+    if (!/label: \(lab && lab\.name\) \|\| m\.name \|\| m\.ssid \|\| ''/.test(appSrc)) capFail.push('capTargetLabel: label falls back to the MAC');
+    // capRowSheetClosesOnDisconnect (review 2).
+    if (!/row-act-modal/.test(appSrc.slice(appSrc.indexOf('function clearLiveState('), appSrc.indexOf('function clearLiveState(') + 1500))) capFail.push('capRowSheetClosesOnDisconnect');
+    // capLockKeepsWatchdog: a lock reply leaves the stall alarm armed.
+    T.setCap(true, false);
+    T.liveCapReset(null, false);
+    T.capOnFrame({ lock: 6 });
+    if (!T.capAckArmed()) capFail.push('capLockKeepsWatchdog: lock reply disarmed the stall alarm');
+    T.capOnFrame({ lockerr: 'bad channel' });
+    if (!T.capAckArmed()) capFail.push('capLockKeepsWatchdog: lockerr disarmed the stall alarm');
+    T.capClearAck();
+    T.setCap(false, false);
+}
+if (capFail.length) { console.log('FAIL: capture:', capFail); process.exit(1); }
+console.log('[signalsweep self-test] site survey live capture: ok');
 
 const results = await global.__signalsweepSelfTest();
 const failed = Object.entries(results).filter(([, v]) => !v).map(([k]) => k);

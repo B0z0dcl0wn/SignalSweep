@@ -4,6 +4,16 @@ All notable changes to SignalSweep are recorded here.
 
 ## [Unreleased]
 
+### Added -- Capture tab: watch the air while it records
+
+Captures moved off Survey onto their own tab: **Sweep · Capture · Survey · Settings**. A capture is minutes standing still with a live screen; Survey is now just what you confirmed (finds, pins, the evidence export, Erase).
+
+- **Pick what to capture from Sweep.** Long-press any row: a sheet offers **Capture this device** or **Copy info**. Capture takes that device to the Capture tab as the target; a Wi-Fi access point or client also locks the capture to its channel (a client's is its access point's). Or skip the pick and lock a channel with **Lock channel…**, or just record everything. The Start button names what it will capture.
+- **No duration presets.** Run it as long as you like and press Stop; aim for 5 minutes or more. It stops itself after an hour so a forgotten capture can't leave the detector paused.
+- **A live screen like a packet sniffer.** Packets, file size, rate and drops up top, a bar of what kind of traffic it is (beacons, probes, data, management, Bluetooth), a count of access points, clients and Bluetooth devices, and a scrolling packet feed that fills the rest of the screen. Tap a line to focus on that device, long-press a Wi-Fi line to lock its channel. The feed holds still under your finger. The page scrolls the header away when a capture starts.
+- **Over Bluetooth too.** A capture to the board's SD card sends exact counts once a second plus a few sample lines, picked at random across each second so a busy access point's beacons don't hide its clients. Over the cable the app sees every packet.
+- **Walk away and come back.** A card capture keeps its screen when the Bluetooth link drops ("Link lost. The board is still recording to the card.") and picks up where it was when the phone reconnects. If the capture finished while you were gone, the app says so instead of waiting.
+
 ### Added -- Label the devices you found
 
 Hunt a device down, then tap **Label** on the hunt panel: give it a name and one of twelve icons (light, camera, plug, speaker, TV, thermostat, doorbell, lock, router, printer, phone, other). It shows as a cyan chip beside the device's own title, in the network view and on the hunt panel. It never replaces a name, network or rule the device broadcasts about itself: that is evidence, your label is not. A label is a name, never a match: it changes no category, beep or pin.
