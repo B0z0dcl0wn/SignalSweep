@@ -34,7 +34,7 @@ static void test_golden() {
     std::string line;
     int rows = 0;
     while (std::getline(f, line)) {
-        if (!line.empty() && line.back() == '') line.pop_back();   // CRLF checkout (autocrlf)
+        if (!line.empty() && line.back() == 13) line.pop_back();   // CRLF checkout (autocrlf)
         if (line.empty() || line[0] == '#') continue;
         std::vector<std::string> col;
         size_t start = 0, bar;
