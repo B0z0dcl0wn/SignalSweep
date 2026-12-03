@@ -237,6 +237,28 @@
                                        : n.startsWith(p) && !/[a-z0-9]/.test(n.charAt(p.length));
             });
         }
+        // Device labels: a name + icon you give a device you found. Only on a
+        // stable address -- a label on a rotating MAC would be lost on the next
+        // rotation, or worse, land on someone else's device. A label is a
+        // name, never a match: it changes no category, beep or pin.
+        const LABEL_ICONS = ['bulb', 'camera', 'plug', 'speaker', 'tv', 'thermostat',
+                             'doorbell', 'lock', 'router', 'printer', 'phone', 'other'];
+        const LABEL_SPRITE = { router: 'antenna', other: 'tag' };
+        function labelIcon(key) { return LABEL_SPRITE[key] || key; }
+        function labelOf(m) {
+            if (!m || !stableMac(m)) return null;
+            return labelsCache[String(m.mac).toUpperCase()] || null;
+        }
+        // Name it by whatever a person would recognise: your label, its own
+        // name, then the network it is announcing, then the rule it tripped,
+        // then its address. Never invent a word for it.
+        function rowTitle(m) {
+            const lab = labelOf(m);
+            if (lab) return lab.name;
+            const maker = catOf(m).key === 'drone' ? droneMaker(m) : '';
+            return (maker && maker + ' drone') || m.name || m.ssid || m.rule || guessTitle(brandOf(m)) || catOf(m).label || m.mac;
+        }
+
         // The row's title when the device has no name, SSID or rule.
         function guessTitle(g) {
             if (!g) return '';
@@ -365,7 +387,8 @@
         // Long-press a row: copy one line about it (buyer request). Android
         // fires contextmenu on a long-press; nothing else here uses it.
         function rowCopyText(m) {
-            return [m.name || m.ssid || m.rule || '', m.mac, vendorOf(m), m.rule || '',
+            const lab = labelOf(m);
+            return [(lab && lab.name) || m.name || m.ssid || m.rule || '', m.mac, vendorOf(m), m.rule || '',
                     m.rssi != null ? m.rssi + ' dBm' : '', m.ch ? 'ch ' + m.ch : '']
                 .filter(Boolean).filter(function (v, i, a) { return a.indexOf(v) === i; }).join(' · ');
         }
@@ -867,13 +890,10 @@
 
             function rowHtml(m, extraBadges, extraHtml, noActions, forceHunted) {
                 const cat = catOf(m);
-                // Name it by whatever a person would recognise: its own name,
-                // then the network it is announcing, then the rule it tripped,
-                // then its address. Never invent a word for it.
-                const maker = cat.key === 'drone' ? droneMaker(m) : '';
                 const g = brandOf(m);
                 const guess = guessTitle(g);
-                const title = (maker && maker + ' drone') || m.name || m.ssid || m.rule || guess || cat.label || m.mac;
+                const title = rowTitle(m);
+                const lab = labelOf(m);
                 // With the filter off the list contains devices that matched
                 // nothing. Saying so is the difference between a tool and a
                 // scaremonger: a listed device is not a detection.
@@ -903,7 +923,8 @@
                         ' style="border-left:4px solid ' + cat.color + '">' +
                     '<div class="scope-main">' +
                         '<div class="scope-title">' + radioBadges(m.protocol, m.ap, m.ch) + (extraBadges || '') +
-                            (cat.icon ? ico(cat.icon, cat.color) + ' ' : '') + '<span class="scope-name">' + esc(title) + '</span>' +
+                            (lab && (unmatched || weak) ? ico(labelIcon(lab.icon), cat.color) + ' ' :
+                             cat.icon ? ico(cat.icon, cat.color) + ' ' : '') + '<span class="scope-name">' + esc(title) + '</span>' +
                             // A weak hint has no vendor to name -- cat.label is
                             // just the rule text, which already appears below.
                             (unmatched || weak ? '' :
@@ -1184,7 +1205,8 @@
             }
 
             const cat = catOf(m);
-            if (nameEl) nameEl.textContent = m.name || m.rule || guessTitle(brandOf(m)) || cat.label;
+            const lab = labelOf(m);
+            if (nameEl) nameEl.textContent = (lab && lab.name) || m.name || m.rule || guessTitle(brandOf(m)) || cat.label;
             if (rssiEl) rssiEl.textContent = m.rssi;
 
             pushHuntSample(m.rssi, m.ts);
@@ -5824,6 +5846,22 @@
                     pinsCache = []; findsCache = [];
                     await migrateLegacyStore('1234');
                     results.legacyV1 = pinsCache.length === 1 && pinsCache[0].mac === 'V1' && findsCache.length === 0;
+                }
+                // Device labels: stable addresses only, title first, escaped, and
+                // a name never changes what the device is.
+                {
+                    labelsCache = { '00:11:22:33:44:55': { name: 'Kitchen <b>plug</b>', icon: 'plug' },
+                                    '02:11:22:33:44:55': { name: 'Rotating', icon: 'plug' } };
+                    const pub = { mac: '00:11:22:33:44:55', protocol: 'WiFi', rssi: -50, name: 'esp32' };
+                    const rnd = { mac: '02:11:22:33:44:55', protocol: 'WiFi', rssi: -50 };
+                    results.labelStableOnly = !!labelOf(pub) && labelOf(rnd) === null && rowTitle(rnd) !== 'Rotating';
+                    results.labelTitle = rowTitle(pub) === 'Kitchen <b>plug</b>' &&
+                        rowCopyText(pub).indexOf('Kitchen <b>plug</b>') === 0;
+                    results.labelEscaped = esc(rowTitle(pub)) === 'Kitchen &lt;b&gt;plug&lt;/b&gt;';
+                    results.labelNoCategoryChange = catOf(pub).key === 'none';
+                    results.labelIcons = LABEL_ICONS.length === 12 && labelIcon('router') === 'antenna' &&
+                        labelIcon('other') === 'tag' && labelIcon('plug') === 'plug';
+                    labelsCache = {};
                 }
                 // Delete all takes the labels too.
                 labelsCache = { X: { name: 'a', icon: 'plug' } }; await savePins();
