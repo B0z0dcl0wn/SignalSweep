@@ -13,9 +13,16 @@ After a device beeps its normal category alert, the board now gives one short ch
 - **Reminders are not alerts.** No alert-log or SD record, no alert count, no `[ALERT]` line. The log stays one record per appearance. Over USB each chirp prints `[REMIND] category=N`, which is how the bench counts them.
 - **Bench, a second board as a named target.** Both boards (S3 tier1 + C5): a chirp every 15.2 s with `alerts` and the log count flat, 59-60 pushes a minute, and the switch set and read back over a real BLE link (NimBLE 1.4 and 2.x). C5 (at the earlier 30 s cadence): zero chirps in 65 s with the category muted, while hunting, with the easter egg on, with the target ignored, and with the switch off; the chirps resumed a full interval after the mask or ignore was released, and the switch survived a reboot. The gate code is shared by both boards. S3: zero chirps in 70 s once the target went receive-only. Phone: the Settings switch flipped the board over BLE and followed a change made over USB. The first cut (a 50 ms note every 30 s) was easy to miss by ear, so it ships at 120 ms every 15 s.
 
-### Known issue -- C5 rule reload can run out of internal heap
+### Fixed -- Saving the full rule set no longer crashes a busy C5
 
-Pushing the full ~16 KB default rule set to a C5 with the filter off and about 70 devices tracked aborted the board in `lock_init_generic` (`reset=4`, internal heap ~58 KB): newlib could not allocate a lock during the reload. A small rule set pushes fine, and `CMD:SIGS:RESET` restores the defaults. Unfixed: the reload path needs more headroom.
+Pushing the full ~16 KB rule set to a C5 with the filter off and about 50-70 devices tracked aborted the board in `lock_init_generic` (`reset=4`, internal heap ~58 KB free): newlib could not allocate a lock mid-save. The save path held the rule set four times over: the command handler's parse, a second parse inside `updateWatchersSignaturesJson()`, a whole-set document built to write the file, and a fourth parse to reload the file. The C5 has no PSRAM to absorb that.
+
+- The command handler now hands over the array it already parsed.
+- The file is streamed one rule at a time, and the in-memory set is built from the same normalized rule and swapped in under the lock, with the old set freed after the lock is released. The file and the loaded rules come from one pass, so they cannot disagree.
+- The schema-version probe at load reads only `version` (a filtered parse) instead of the whole file.
+- `signatures.json` is now written compact instead of pretty-printed; every reader parses it.
+
+Bench, C5 with the filter off and ~50 tracked: three full 203-rule pushes over USB and one over BLE (19.7 KB in 110 acknowledged writes), no reset, readback identical to what was pushed, the pushed rule matched live and again after a reboot. S3: the same push and live match. `CMD:SIGS:RESET` restores byte-identical defaults on both. selftest pins the no-second-parse and swap shape.
 
 ### Added -- Capture tab: watch the air while it records
 

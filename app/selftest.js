@@ -886,6 +886,14 @@ if (!/sig\.weight\s*=\s*s\["weight"\]/.test(wwSrc)) sigFail.push('loader never r
 if (!/sig\.ssidPrefix\s*=\s*s\["ssid_prefix"\]/.test(wwSrc)) sigFail.push('loader never reads "ssid_prefix"');
 if (!/ns\["weight"\]\s*=/.test(wwSrc)) sigFail.push('updateWatchersSignaturesJson drops "weight" from pushed rules');
 if (!/ns\["ssid_prefix"\]\s*=/.test(wwSrc)) sigFail.push('updateWatchersSignaturesJson drops "ssid_prefix" from pushed rules');
+// C5 heap (2026-12-03): the push held the rule set four times (router parse,
+// re-parse, whole output doc, reload from file) and aborted in lock_init_generic.
+// The router hands over its parsed array; the writer streams per rule and swaps.
+const updFn = (wwSrc.match(/bool updateWatchersSignaturesJson\([^)]*\) \{[\s\S]*?\r?\n\}/) || [''])[0];
+if (!/updateWatchersSignaturesJson\(JsonArrayConst sigs\)/.test(updFn)) sigFail.push('updateWatchersSignaturesJson takes raw text again (second parse)');
+if (/deserializeJson|loadWatchersSignatures\(|serializeJsonPretty\(outDoc/.test(updFn))
+    sigFail.push('updateWatchersSignaturesJson re-parses, builds a whole-set doc, or reloads from file');
+if (!/loadedSignatures\.swap\(fresh\)/.test(updFn)) sigFail.push('pushed rules are not swapped in from the streamed set');
 
 const matchFn = (wwSrc.match(/static int matchDeviceAgainstRule\([\s\S]*?\r?\n\}/) || [''])[0];
 const uuidFn  = (wwSrc.match(/static bool uuidMatches\([\s\S]*?\r?\n\}/) || [''])[0];
