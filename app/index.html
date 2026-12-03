@@ -474,6 +474,13 @@
         <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></symbol>
         <symbol id="i-clipboard" viewBox="0 0 24 24"><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/></symbol>
         <symbol id="i-target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/></symbol>
+        <symbol id="i-plug" viewBox="0 0 24 24"><path d="M9 2v6"/><path d="M15 2v6"/><path d="M6 8h12v4a6 6 0 0 1-12 0z"/><path d="M12 18v4"/></symbol>
+        <symbol id="i-speaker" viewBox="0 0 24 24"><rect x="5" y="2" width="14" height="20" rx="2"/><circle cx="12" cy="14" r="4"/><path d="M12 6h.01"/></symbol>
+        <symbol id="i-tv" viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="13" rx="2"/><path d="M8 22h8"/><path d="M12 18v4"/></symbol>
+        <symbol id="i-thermostat" viewBox="0 0 24 24"><path d="M14 14.8V4a2 2 0 0 0-4 0v10.8a4 4 0 1 0 4 0z"/><path d="M12 10v7"/></symbol>
+        <symbol id="i-doorbell" viewBox="0 0 24 24"><rect x="7" y="2" width="10" height="20" rx="5"/><circle cx="12" cy="14" r="2.5"/><path d="M12 6h.01"/></symbol>
+        <symbol id="i-lock" viewBox="0 0 24 24"><rect x="4" y="11" width="16" height="11" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></symbol>
+        <symbol id="i-printer" viewBox="0 0 24 24"><path d="M6 9V2h12v7"/><rect x="2" y="9" width="20" height="9" rx="2"/><path d="M6 14h12v8H6z"/></symbol>
         <symbol id="i-tag" viewBox="0 0 24 24"><path d="M20.6 13.4l-7.2 7.2a2 2 0 0 1-2.8 0L2 12V2h10l8.6 8.6a2 2 0 0 1 0 2.8z"/><circle cx="7" cy="7" r="1"/></symbol>
         <symbol id="i-file" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M8 13h8"/><path d="M8 17h8"/></symbol>
         <symbol id="i-palette" viewBox="0 0 24 24"><path d="M12 22a10 10 0 1 1 10-10c0 3-2 4-4 4h-2a2 2 0 0 0-1.5 3.3A1.6 1.6 0 0 1 12 22z"/><circle cx="7.5" cy="10.5" r="1"/><circle cx="12" cy="7" r="1"/><circle cx="16.5" cy="10.5" r="1"/></symbol>
@@ -1073,6 +1080,7 @@
             <!-- The board pauses its BLE scan for a Wi-Fi hunt (firmware 1 Hz task). -->
             <div class="fox-note" id="fox-note" hidden>Bluetooth scanning is paused while you hunt a Wi-Fi device, so new Bluetooth devices won't show up until you stop. Your phone's connection isn't affected.</div>
             <div class="fox-actions">
+                <button class="scope-act" id="fox-label" hidden onclick="openLabel()">Label</button>
                 <button class="scope-act" id="fox-ring" hidden onclick="ringTarget(currentHuntMac())">Make it ring</button>
                 <button class="scope-act hunting" onclick="stopHunt()">Stop hunting</button>
             </div>
@@ -1534,6 +1542,33 @@
                 <button class="consent-mute" id="consent-mute" onclick="consentMuteCat()">No</button>
             </div>
             <p style="font-size:0.75rem;color:var(--text-muted);text-align:center;margin-top:0.5rem;">Only this device's location is saved, in the app's private storage.</p>
+        </div>
+    </div>
+
+    <!-- Device label: a name + icon for a device you hunted down. A
+         .modal-overlay, so Back/Escape/backdrop close it for free. -->
+    <div class="modal-overlay" id="label-modal">
+        <div class="modal-card">
+            <button class="modal-close-btn" onclick="closeLabel()">&times;</button>
+            <div class="modal-header"><h2>Label this device</h2></div>
+            <input class="pin-input" id="label-name" type="text" maxlength="32" autocomplete="off" placeholder="Kitchen plug" onkeydown="if(event.key==='Enter')saveLabel()">
+            <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin:0.75rem 0">
+                <button class="ctrl-btn" data-label-icon="bulb" aria-label="Light"><svg class="ico" aria-hidden="true"><use href="#i-bulb"/></svg><span style="display:block;font-size:0.7rem">Light</span></button>
+                <button class="ctrl-btn" data-label-icon="camera" aria-label="Camera"><svg class="ico" aria-hidden="true"><use href="#i-camera"/></svg><span style="display:block;font-size:0.7rem">Camera</span></button>
+                <button class="ctrl-btn" data-label-icon="plug" aria-label="Plug"><svg class="ico" aria-hidden="true"><use href="#i-plug"/></svg><span style="display:block;font-size:0.7rem">Plug</span></button>
+                <button class="ctrl-btn" data-label-icon="speaker" aria-label="Speaker"><svg class="ico" aria-hidden="true"><use href="#i-speaker"/></svg><span style="display:block;font-size:0.7rem">Speaker</span></button>
+                <button class="ctrl-btn" data-label-icon="tv" aria-label="TV"><svg class="ico" aria-hidden="true"><use href="#i-tv"/></svg><span style="display:block;font-size:0.7rem">TV</span></button>
+                <button class="ctrl-btn" data-label-icon="thermostat" aria-label="Thermostat"><svg class="ico" aria-hidden="true"><use href="#i-thermostat"/></svg><span style="display:block;font-size:0.7rem">Thermostat</span></button>
+                <button class="ctrl-btn" data-label-icon="doorbell" aria-label="Doorbell"><svg class="ico" aria-hidden="true"><use href="#i-doorbell"/></svg><span style="display:block;font-size:0.7rem">Doorbell</span></button>
+                <button class="ctrl-btn" data-label-icon="lock" aria-label="Lock"><svg class="ico" aria-hidden="true"><use href="#i-lock"/></svg><span style="display:block;font-size:0.7rem">Lock</span></button>
+                <button class="ctrl-btn" data-label-icon="router" aria-label="Router"><svg class="ico" aria-hidden="true"><use href="#i-antenna"/></svg><span style="display:block;font-size:0.7rem">Router</span></button>
+                <button class="ctrl-btn" data-label-icon="printer" aria-label="Printer"><svg class="ico" aria-hidden="true"><use href="#i-printer"/></svg><span style="display:block;font-size:0.7rem">Printer</span></button>
+                <button class="ctrl-btn" data-label-icon="phone" aria-label="Phone"><svg class="ico" aria-hidden="true"><use href="#i-phone"/></svg><span style="display:block;font-size:0.7rem">Phone</span></button>
+                <button class="ctrl-btn" data-label-icon="other" aria-label="Other"><svg class="ico" aria-hidden="true"><use href="#i-tag"/></svg><span style="display:block;font-size:0.7rem">Other</span></button>
+            </div>
+            <div class="modal-actions"><button class="ctrl-btn on" onclick="saveLabel()">Save</button>
+                <button class="ctrl-btn" id="label-remove" onclick="removeLabel()">Remove label</button></div>
+            <p class="set-note">Saved only on this phone. A label follows this address; a device that changes its address won't keep it.</p>
         </div>
     </div>
 

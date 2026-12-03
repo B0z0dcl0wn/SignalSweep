@@ -1078,6 +1078,51 @@
 
         function currentHuntMac() { return huntMac; }
 
+        // ---- Label picker (hunt panel) ----
+        function saveLabelFor(mac, name, icon) {
+            name = String(name || '').trim().slice(0, 32);
+            if (!name) return false;
+            labelsCache[String(mac).toUpperCase()] = { name: name, icon: LABEL_ICONS.indexOf(icon) >= 0 ? icon : 'other' };
+            savePins();
+            return true;
+        }
+        function removeLabelFor(mac) {
+            delete labelsCache[String(mac).toUpperCase()];
+            savePins();
+        }
+        let labelPick = '';
+        function paintLabelIcons() {
+            document.querySelectorAll('[data-label-icon]').forEach(b =>
+                b.classList.toggle('on', b.dataset.labelIcon === labelPick));
+        }
+        function openLabel() {
+            if (!huntMac) return;
+            const cur = labelsCache[huntMac.toUpperCase()];
+            document.getElementById('label-name').value = cur ? cur.name : '';
+            document.getElementById('label-remove').hidden = !cur;
+            labelPick = cur ? cur.icon : '';
+            paintLabelIcons();
+            document.getElementById('label-modal').classList.add('active');
+            setTimeout(() => document.getElementById('label-name').focus(), 100);
+        }
+        function closeLabel() { document.getElementById('label-modal').classList.remove('active'); }
+        function saveLabel() {
+            if (!saveLabelFor(huntMac, document.getElementById('label-name').value, labelPick)) {
+                showToast('Give it a name first', 'info'); return;
+            }
+            closeLabel(); renderFoxhunt(); renderScope();
+        }
+        function removeLabel() {
+            removeLabelFor(huntMac);
+            closeLabel(); renderFoxhunt(); renderScope();
+        }
+        document.addEventListener('click', (e) => {
+            const b = e.target.closest && e.target.closest('[data-label-icon]');
+            if (!b) return;
+            labelPick = b.dataset.labelIcon;
+            paintLabelIcons();
+        });
+
         // Only append when the sample is actually new, so standing still doesn't
         // fill the trace with duplicates of one reading. Fed by both the 1 Hz
         // push and the 4 Hz hunt frame.
@@ -1192,6 +1237,12 @@
             // Same rule as the row buttons: only a target the firmware heard
             // advertising Immediate Alert / Link Loss. An AirTag never rings.
             if (ringEl) ringEl.hidden = !(m && m.ring);
+            // Labels only stick to an address that stays put.
+            const labelEl = document.getElementById('fox-label');
+            if (labelEl) {
+                labelEl.hidden = !(m && stableMac(m));
+                labelEl.textContent = labelsCache[huntMac.toUpperCase()] ? 'Edit label' : 'Label';
+            }
             // Same test the firmware uses to pause its BLE scan for the hunt.
             const noteEl = document.getElementById('fox-note');
             if (noteEl) noteEl.hidden = !(m && m.protocol === 'WiFi');
@@ -5861,6 +5912,17 @@
                     results.labelNoCategoryChange = catOf(pub).key === 'none';
                     results.labelIcons = LABEL_ICONS.length === 12 && labelIcon('router') === 'antenna' &&
                         labelIcon('other') === 'tag' && labelIcon('plug') === 'plug';
+                    // Save / remove: trimmed, capped, persisted; blank never saves.
+                    labelsCache = {};
+                    const okSave = saveLabelFor('aa:bb:cc:dd:ee:01', '  Den TV  ', 'tv') &&
+                        !saveLabelFor('aa:bb:cc:dd:ee:02', '   ', 'tv');
+                    loadStore();
+                    const persisted = labelsCache['AA:BB:CC:DD:EE:01'] && labelsCache['AA:BB:CC:DD:EE:01'].name === 'Den TV' &&
+                        !labelsCache['AA:BB:CC:DD:EE:02'];
+                    saveLabelFor('aa:bb:cc:dd:ee:03', 'x'.repeat(80), 'nope');
+                    const capped = labelsCache['AA:BB:CC:DD:EE:03'].name.length === 32 && labelsCache['AA:BB:CC:DD:EE:03'].icon === 'other';
+                    removeLabelFor('aa:bb:cc:dd:ee:01'); loadStore();
+                    results.labelSaveRemove = okSave && persisted && capped && !labelsCache['AA:BB:CC:DD:EE:01'];
                     labelsCache = {};
                 }
                 // Delete all takes the labels too.
