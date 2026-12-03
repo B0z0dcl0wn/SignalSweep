@@ -19,6 +19,7 @@ The pin store sat behind a 4+ digit PIN. Once the encrypted blob was off the pho
 - **App backup is off**, so location pins never ride a cloud backup or a phone-to-phone transfer.
 - **An old PIN store converts once.** The Survey tab offers Convert: enter your old PIN, and everything (photos too) moves over and merges with anything saved since. A wrong PIN changes nothing. Forgot it: delete the old store.
 - **Wipe everything saved** now also deletes the photo files, which it used to leave behind.
+- **A photo logs against a card capture too.** A capture started over Bluetooth goes to the board's SD card, and the done screen used to hide the photo step entirely. Now the find attaches to the card file's name.
 
 ### Added -- See the clients on every network, then hunt them down
 
