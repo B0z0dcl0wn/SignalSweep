@@ -220,6 +220,49 @@
                 if (n.startsWith(p) && !/[a-z0-9]/.test(n.charAt(p.length))) return { brand, kind: kind || '', chip: !!chip, vendor: v };
             return { brand: v, kind: '', chip: false, vendor: v };
         }
+        // Makers whose line is mostly cameras. A HINT, never a detection: the
+        // 2026-10-10 home test proved an address can't tell a camera from a
+        // plug, so the row says who made it and the user decides. Registry
+        // prefixes on a word boundary; a trailing '$' means the whole name
+        // ("Ring", not "Ring Solutions"). Broad makers (Amazon, Google, TP-Link,
+        // Ubiquiti, Anker/eufy) are out on purpose. selftest checks each resolves.
+        const CAMERA_MAKERS = ['wyze labs', 'hangzhou hikvision', 'zhejiang dahua', 'reolink',
+            'arlo technology', 'ring$', 'hangzhou ezviz', 'lorex', 'swann communications', 'amcrest',
+            'night owl', 'zmodo', 'zhejiang uniview', 'vivotek', 'mobotix', 'axis communications',
+            'hanwha vision', 'samsung techwin', 'canary connect', 'simplisafe', 'shanghai imilab'];
+        function cameraMaker(m) {
+            const n = vendorOf(m).toLowerCase();
+            return !!n && CAMERA_MAKERS.some(function (p) {
+                return p.endsWith('$') ? n === p.slice(0, -1)
+                                       : n.startsWith(p) && !/[a-z0-9]/.test(n.charAt(p.length));
+            });
+        }
+        // Device labels: a name + icon you give a device you found. Only on a
+        // stable address -- a label on a rotating MAC would be lost on the next
+        // rotation, or worse, land on someone else's device. A label is a
+        // name, never a match: it changes no category, beep or pin.
+        const LABEL_ICONS = ['bulb', 'camera', 'plug', 'speaker', 'tv', 'thermostat',
+                             'doorbell', 'lock', 'router', 'printer', 'phone', 'other'];
+        const LABEL_SPRITE = { router: 'antenna', other: 'tag' };
+        function labelIcon(key) { return LABEL_SPRITE[key] || key; }
+        function labelOf(m) {
+            if (!m || !stableMac(m)) return null;
+            return labelsCache[String(m.mac).toUpperCase()] || null;
+        }
+        // Your label, as a cyan chip beside the title. Never the title itself:
+        // what a device broadcasts about itself is evidence, your name is not.
+        function labelChip(m) {
+            const lab = labelOf(m);
+            return lab ? '<span class="label-tag">' + ico(labelIcon(lab.icon)) + ' ' + esc(lab.name) + '</span> ' : '';
+        }
+        // Name it by whatever a person would recognise: its own name, then the
+        // network it is announcing, then the rule it tripped, then its
+        // address. Never invent a word for it.
+        function rowTitle(m) {
+            const maker = catOf(m).key === 'drone' ? droneMaker(m) : '';
+            return (maker && maker + ' drone') || m.name || m.ssid || m.rule || guessTitle(brandOf(m)) || catOf(m).label || m.mac;
+        }
+
         // The row's title when the device has no name, SSID or rule.
         function guessTitle(g) {
             if (!g) return '';
@@ -252,7 +295,7 @@
         // its last advert, and stamping every push "now" kept a camera half a
         // mile back on screen at the RSSI it had beside you.
         const LIVE_STALE_MS = 30000; // board stops reporting at 30 s too
-        const LIVE_FADE_MS = 8000;   // unheard this long: dimmed, sunk, "Ns ago"
+        const LIVE_FADE_MS = 8000;   // unheard this long: dimmed in place, "Ns ago"
 
         function ingestTargets(targets) {
             const now = Date.now();
@@ -263,6 +306,9 @@
                     mac: t.mac, name: t.name || '', type: t.type || '',
                     rule: t.matched_rule || '', rssi: t.rssi,
                     protocol: t.protocol || 'BLE', ssid: t.ssid || '',
+                    // Associated client's network (filter off, from its data
+                    // frames). Kept like ch: the AP's beacon may age out first.
+                    net: t.net || (prev ? prev.net : ''),
                     ap: t.ap, pub: !!t.pub, cid: t.cid, ring: !!t.ring,
                     // Last known channel: a push that omits it (older firmware,
                     // a BLE sighting of a BLE+WiFi device) must not blank the badge.
@@ -342,6 +388,23 @@
             }
         }
 
+        // Long-press a row: copy one line about it (buyer request). Android
+        // fires contextmenu on a long-press; nothing else here uses it.
+        function rowCopyText(m) {
+            const lab = labelOf(m), own = m.name || m.ssid || m.rule || '';
+            return [lab ? lab.name + (own ? ' · ' + own : '') : own, m.mac, vendorOf(m), m.rule || '',
+                    m.rssi != null ? m.rssi + ' dBm' : '', m.ch ? 'ch ' + m.ch : '']
+                .filter(Boolean).filter(function (v, i, a) { return a.indexOf(v) === i; }).join(' · ');
+        }
+        document.addEventListener('contextmenu', (e) => {
+            const r = e.target.closest && e.target.closest('#targets-list [data-copy]');
+            const m = r && liveMatches[r.dataset.copy];
+            if (!m) return;
+            e.preventDefault();
+            const txt = rowCopyText(m);
+            Promise.resolve(navigator.clipboard && navigator.clipboard.writeText(txt))
+                .then(() => showToast('Copied ' + m.mac, '✓'), () => showToast('Copy failed', '✕'));
+        });
         document.addEventListener('click', (e) => {
             const t = e.target.closest('#tabbar button');
             if (t) { showTab(t.dataset.tab); return; }
@@ -442,6 +505,11 @@
             // bleRole: "Google Fast Pair accessory"), which carries none and
             // matched nothing -- calling that a hint oversold it.
             if (!m.type) return m.confidence ? 'weak' : 'none';
+            // A category under the list threshold is a hint, not a match: the
+            // 35 community Flock OUIs score 30 and are shared with consumer
+            // Wi-Fi modules, so with the filter off they listed as ALPRs and
+            // auto-pinned a Molekule air purifier on a 2026-12-01 drive.
+            if (!(m.confidence >= 60)) return 'weak';
             return categoryOf(m.type).key;
         }
         // A row's category. A label-only row ("Google: Android / Google
@@ -528,6 +596,15 @@
         }
 
         // Live rows: heard recently, matching the current lens, strongest first.
+        // The RSSI a row is ranked by moves only on an 8 dB change, so a row
+        // sitting on a 5 dB bucket edge stops hopping between two slots.
+        // Cleared with liveMatches (clearLiveState).
+        let rankAt = {};
+        function rankRssi(m) {
+            const r = Number(m.rssi) || -999, k = String(m.mac).toUpperCase();
+            if (rankAt[k] === undefined || Math.abs(r - rankAt[k]) >= 8) rankAt[k] = r;
+            return rankAt[k];
+        }
         function liveRows(forLens) {
             const now = Date.now();
             const k = forLens || lens;
@@ -541,6 +618,12 @@
                         String(m.mac).toUpperCase() === huntMac.toUpperCase();
                 })
                 .filter(matchesRadio)
+                // Locked: the radio hears one channel, so the list shows one.
+                // BLE is unaffected by the lock and stays.
+                .filter(function (m) {
+                    return !lockCh || m.protocol !== 'WiFi' || m.ch === lockCh ||
+                        String(m.mac).toUpperCase() === huntMac.toUpperCase();
+                })
                 .filter(function (m) { return inLens(m, k); })
                 // Bucketed to 5 dB, MAC as tiebreak. Sorting on raw RSSI made
                 // the list dance: a couple of dB of multipath swaps two rows,
@@ -552,11 +635,11 @@
                     // a flood is 90 fakes at one RSSI, and its own row sank among them.
                     const sa = /\s/.test(String(a.mac)), sb = /\s/.test(String(b.mac));
                     if (sa !== sb) return sa ? -1 : 1;
-                    // Something you have left behind sinks below what is here now.
-                    const fa = now - a.ts >= LIVE_FADE_MS, fb = now - b.ts >= LIVE_FADE_MS;
-                    if (fa !== fb) return fa ? 1 : -1;
-                    const ba = Math.round((Number(a.rssi) || -999) / 5);
-                    const bb = Math.round((Number(b.rssi) || -999) / 5);
+                    // No fade sink: a client heard a quarter of the time crossed
+                    // LIVE_FADE_MS every few seconds and sank, then jumped back
+                    // (field, 2026-12-01). Faded rows dim in place instead.
+                    const ba = Math.round(rankRssi(a) / 5);
+                    const bb = Math.round(rankRssi(b) / 5);
                     if (ba !== bb) return bb - ba;
                     return String(a.mac) < String(b.mac) ? -1 : 1;
                 });
@@ -729,10 +812,16 @@
             // 0x1802/0x1803 advertised -- a button that almost never works is
             // a lie, not an option.
             const canRing = !!m.ring;
+            const ch = String(m.protocol).indexOf('WiFi') >= 0 ? Number(m.ch) || 0 : 0;
+            const locked = ch && ch === lockCh;
             return '<div class="scope-actions">' +
                 '<button class="scope-act' + (hunting ? ' hunting' : '') +
                     '" data-act="hunt" data-mac="' + esc(m.mac) + '">' +
                     (hunting ? '\u25c9 Hunting \u2014 stop' : '\u25ce Hunt') + '</button>' +
+                (ch
+                    ? '<button class="scope-act' + (locked ? ' on' : '') + '" data-act="lock" data-ch="' + ch + '">' +
+                      (locked ? 'Unlock ch ' : 'Lock ch ') + ch + '</button>'
+                    : '') +
                 (canRing
                     ? '<button class="scope-act" data-act="ring" data-mac="' + esc(m.mac) + '">' + ico('bell') + ' Ring</button>'
                     : '') +
@@ -805,13 +894,9 @@
 
             function rowHtml(m, extraBadges, extraHtml, noActions, forceHunted) {
                 const cat = catOf(m);
-                // Name it by whatever a person would recognise: its own name,
-                // then the network it is announcing, then the rule it tripped,
-                // then its address. Never invent a word for it.
-                const maker = cat.key === 'drone' ? droneMaker(m) : '';
                 const g = brandOf(m);
                 const guess = guessTitle(g);
-                const title = (maker && maker + ' drone') || m.name || m.ssid || m.rule || guess || cat.label || m.mac;
+                const title = rowTitle(m);
                 // With the filter off the list contains devices that matched
                 // nothing. Saying so is the difference between a tool and a
                 // scaremonger: a listed device is not a detection.
@@ -837,16 +922,18 @@
                         (ignoredMacs.has(String(m.mac).toUpperCase()) ? ' ignored' : '') +
                         (isHunted ? ' hunted' : '') +
                         '"' + (expandable ? ' data-expand="' + esc(m.mac) + '"' : '') +
+                        ' data-copy="' + esc(m.mac) + '"' +
                         ' style="border-left:4px solid ' + cat.color + '">' +
                     '<div class="scope-main">' +
                         '<div class="scope-title">' + radioBadges(m.protocol, m.ap, m.ch) + (extraBadges || '') +
-                            (cat.icon ? ico(cat.icon, cat.color) + ' ' : '') + '<span class="scope-name">' + esc(title) + '</span>' +
+                            (cat.icon ? ico(cat.icon, cat.color) + ' ' : '') + labelChip(m) + '<span class="scope-name">' + esc(title) + '</span>' +
                             // A weak hint has no vendor to name -- cat.label is
                             // just the rule text, which already appears below.
                             (unmatched || weak ? '' :
                                 ' <span class="scope-cat" style="color:' + cat.color + '">' + esc(cat.label) + '</span>') +
                             (unmatched ? '<span class="unmatched-tag">no match</span>' : '') +
                             (weak ? '<span class="unmatched-tag">weak hint</span>' : '') +
+                            (cameraMaker(m) ? '<span class="unmatched-tag">maker sells cameras</span>' : '') +
                             (ignoredMacs.has(String(m.mac).toUpperCase()) ? '<span class="unmatched-tag">ignored</span>' : '') +
                             (faded ? '<span class="unmatched-tag">' + agoS + ' s ago</span>' : '') +
                             (m.tier && !unmatched && !weak ? '<span class="tier-badge" style="color:' + cat.color + '">' + esc(m.tier) + '</span>' : '') +
@@ -859,6 +946,7 @@
                             [ esc(vendor),
                               (title === m.mac ? '' : '<span class="mono">' + esc(m.mac) + '</span>'),
                               (m.ssid && m.ssid !== title ? esc(m.ssid) : ''),
+                              (m.net ? 'on ' + esc(m.net) : ''),
                               (m.rule && m.rule !== title ? esc(m.rule) : ''),
                               (unmatched ? '' : 'conf\u00a0' + (m.confidence | 0))
                             ].filter(Boolean).join(' \u00b7 ') + '</div>' +
@@ -873,9 +961,8 @@
                 '</div>';
             }
 
-            let html = '';
-            for (const u of groupSiblings(rows)) {
-                if (u.members.length === 1) { html += rowHtml(u.members[0]); continue; }
+            function unitHtml(u) {
+                if (u.members.length === 1) return rowHtml(u.members[0]);
                 const lead = unitLead(u.members);
                 const hunted = !!huntMac && u.members.some(function (m) { return String(m.mac).toUpperCase() === huntMac.toUpperCase(); });
                 const open = hunted || expandedGroups.has(u.key);
@@ -914,9 +1001,59 @@
                             ' <span class="mono">' + esc(m.mac) + '</span> \u00b7 <span class="mono">' + esc(m.rssi) + ' dBm</span>' +
                             actionRow(m, mc) + '</div>';
                     }).join('') + '</div>' : '');
-                html += rowHtml(leadForRow, extraBadges, extraHtml, true, hunted);
+                return rowHtml(leadForRow, extraBadges, extraHtml, true, hunted);
             }
-            list.innerHTML = html;
+            const units = groupSiblings(rows);
+            list.innerHTML = (radio === 'WiFi' && wifiRole === 'any')
+                ? networksHtml(units, unitHtml) : units.map(unitHtml).join('');
+        }
+
+        // The Wi-Fi view groups units by network: an AP by its own SSID, a
+        // client by the SSID the board resolved for it (net). In a rental the
+        // thing worth seeing is a network made of cameras, not one camera row
+        // among sixty. Headers start closed; the hunted unit's network is held
+        // open. ponytail: no AP/client sub-order or per-network channel yet.
+        let expandedNets = new Set();   // network names opened; memory only
+        // Every network a unit belongs to: one access point box often serves
+        // several SSIDs (the bench Ubiquiti carries DaVinci and Frida), and it
+        // belongs under each of them.
+        function netsOf(u) {
+            const names = [];
+            u.members.forEach(function (m) {
+                const n = m.ap === 1 ? m.ssid : m.net;
+                if (n && names.indexOf(n) < 0) names.push(n);
+            });
+            return names.length ? names : [''];
+        }
+        function networksHtml(units, unitHtml) {
+            const nets = new Map();
+            units.forEach(function (u) {
+                netsOf(u).forEach(function (k) {
+                    if (!nets.has(k)) nets.set(k, []);
+                    nets.get(k).push(u);
+                });
+            });
+            const isHunted = function (u) {
+                return !!huntMac && u.members.some(function (m) { return String(m.mac).toUpperCase() === huntMac.toUpperCase(); });
+            };
+            return Array.from(nets.entries())
+                // Named first, then by name. Never by count: counts change every
+                // push and the headers swapped places while you read them.
+                .sort(function (a, b) { return (!a[0]) - (!b[0]) || a[0].localeCompare(b[0]); })
+                .map(function (e) {
+                    const k = e[0], us = e[1];
+                    const aps = us.filter(function (u) { return u.members.some(function (m) { return m.ap === 1; }); }).length;
+                    const rest = us.length - aps;
+                    const cams = us.filter(function (u) { return u.members.some(cameraMaker); }).length;
+                    const sub = [aps ? aps + (aps > 1 ? ' APs' : ' AP') : '',
+                                 rest ? rest + (rest > 1 ? ' clients' : ' client') : '',
+                                 cams ? cams + ' from camera makers' : ''].filter(Boolean).join(' · ');
+                    const open = expandedNets.has(k) || us.some(isHunted);
+                    return '<button class="scope-act net-head' + (open ? ' on' : '') + '" data-act="net" data-net="' + esc(k) + '">' +
+                        (open ? '▾ ' : '▸ ') + (k ? esc(k) : 'No network name') +
+                        '<span class="net-sub">' + sub + '</span></button>' +
+                        (open ? us.map(unitHtml).join('') : '');
+                }).join('');
         }
 
         // ---- Hunt / Ring ----------------------------------------------------
@@ -924,6 +1061,10 @@
         // device's buzzer becomes an RSSI-driven Geiger clicker for that MAC so
         // you can physically walk it down. Detection never stops meanwhile.
         let huntMac = '';
+        // Wi-Fi channel the board's hopper is locked to, 0 = sweeping. Painted
+        // only from the push's "lock" (absent = sweeping); the board never
+        // persists it, so a reboot or a fresh board reads 0.
+        let lockCh = 0;
         let expandedGroups = new Set();   // group keys the user opened; in memory only
         let foxhuntMode = false;      // filter off: list everything, hunt anything
         // A push already in flight when you tap still carries the old scan_all,
@@ -938,6 +1079,51 @@
         const HUNT_TRACE_MAX = 40;
 
         function currentHuntMac() { return huntMac; }
+
+        // ---- Label picker (hunt panel) ----
+        function saveLabelFor(mac, name, icon) {
+            name = String(name || '').trim().slice(0, 32);
+            if (!name) return false;
+            labelsCache[String(mac).toUpperCase()] = { name: name, icon: LABEL_ICONS.indexOf(icon) >= 0 ? icon : 'other' };
+            savePins();
+            return true;
+        }
+        function removeLabelFor(mac) {
+            delete labelsCache[String(mac).toUpperCase()];
+            savePins();
+        }
+        let labelPick = '';
+        function paintLabelIcons() {
+            document.querySelectorAll('[data-label-icon]').forEach(b =>
+                b.classList.toggle('on', b.dataset.labelIcon === labelPick));
+        }
+        function openLabel() {
+            if (!huntMac) return;
+            const cur = labelsCache[huntMac.toUpperCase()];
+            document.getElementById('label-name').value = cur ? cur.name : '';
+            document.getElementById('label-remove').hidden = !cur;
+            labelPick = cur ? cur.icon : '';
+            paintLabelIcons();
+            document.getElementById('label-modal').classList.add('active');
+            setTimeout(() => document.getElementById('label-name').focus(), 100);
+        }
+        function closeLabel() { document.getElementById('label-modal').classList.remove('active'); }
+        function saveLabel() {
+            if (!saveLabelFor(huntMac, document.getElementById('label-name').value, labelPick)) {
+                showToast('Give it a name first', 'info'); return;
+            }
+            closeLabel(); renderFoxhunt(); renderScope();
+        }
+        function removeLabel() {
+            removeLabelFor(huntMac);
+            closeLabel(); renderFoxhunt(); renderScope();
+        }
+        document.addEventListener('click', (e) => {
+            const b = e.target.closest && e.target.closest('[data-label-icon]');
+            if (!b) return;
+            labelPick = b.dataset.labelIcon;
+            paintLabelIcons();
+        });
 
         // Only append when the sample is actually new, so standing still doesn't
         // fill the trace with duplicates of one reading. Fed by both the 1 Hz
@@ -1053,6 +1239,15 @@
             // Same rule as the row buttons: only a target the firmware heard
             // advertising Immediate Alert / Link Loss. An AirTag never rings.
             if (ringEl) ringEl.hidden = !(m && m.ring);
+            // Labels only stick to an address that stays put.
+            const labelEl = document.getElementById('fox-label');
+            if (labelEl) {
+                labelEl.hidden = !(m && stableMac(m));
+                labelEl.textContent = labelsCache[huntMac.toUpperCase()] ? 'Edit label' : 'Label';
+            }
+            // Same test the firmware uses to pause its BLE scan for the hunt.
+            const noteEl = document.getElementById('fox-note');
+            if (noteEl) noteEl.hidden = !(m && m.protocol === 'WiFi');
 
             if (!m) {
                 if (nameEl)  nameEl.textContent = 'Lost signal';
@@ -1063,7 +1258,9 @@
             }
 
             const cat = catOf(m);
-            if (nameEl) nameEl.textContent = m.name || m.rule || guessTitle(brandOf(m)) || cat.label;
+            const lab = labelOf(m);
+            const own = m.name || m.rule || guessTitle(brandOf(m)) || cat.label;
+            if (nameEl) nameEl.textContent = lab ? lab.name + (own ? ' · ' + own : '') : own;
             if (rssiEl) rssiEl.textContent = m.rssi;
 
             pushHuntSample(m.rssi, m.ts);
@@ -1192,6 +1389,17 @@
                 const g = act.getAttribute('data-group');
                 if (expandedGroups.has(g)) expandedGroups.delete(g); else expandedGroups.add(g);
                 renderScope();
+                return;
+            }
+            if (act.getAttribute('data-act') === 'net') {
+                const k = act.getAttribute('data-net');
+                if (expandedNets.has(k)) expandedNets.delete(k); else expandedNets.add(k);
+                renderScope();
+                return;
+            }
+            if (act.getAttribute('data-act') === 'lock') {
+                const c = Number(act.getAttribute('data-ch'));
+                setChanLock(c === lockCh ? 0 : c);
                 return;
             }
             const mac = act.getAttribute('data-mac');
@@ -1334,20 +1542,17 @@
             }
         }
 
-        // Saved pins are drawn only when the store is already unlocked in this
-        // session. Opening the map must never prompt for the PIN -- the PIN
-        // gates viewing and export, and nothing else.
+        // Saved pins overlay the live map.
         // Redrawn only when the pins change: renderMap runs every 1.5 s, and
         // clearing the layer each time closed a pin's popup before it could be read.
         // ponytail: JSON of the whole list per repaint; fine for tens of pins.
         let pinsDrawn = '';
         function renderMapPins() {
             if (!pinLayer || !window.L) return;
-            const drawn = pinKey ? JSON.stringify(pinsCache) : '';
+            const drawn = JSON.stringify(pinsCache);
             if (drawn === pinsDrawn) return;
             pinsDrawn = drawn;
             pinLayer.clearLayers();
-            if (!pinKey) return;
             for (const pin of pinsCache) {
                 if (pin.lat == null || pin.lng == null) continue;
                 const cat = categoryOf(pin.category || pin.rule);
@@ -1538,6 +1743,7 @@
         // within the Finder page (does not close the page or stop anything).
         function closeCapture() {
             lastAnalysis = null;
+            capSdFile = null;
             paintAnalysis();
             if (!capturing) { capStat = { wifi: 0, ble: 0, drops: 0, remain: capReqSecs }; }
             paintCapture();
@@ -1758,9 +1964,11 @@
                 (capStat.drops > 0 ? ', ' + capStat.drops + ' dropped' : ', none dropped') +
                 '. Download it from Settings › Recording › SD card.';
             document.getElementById('cap-path').textContent = '';
-            // Step 2 and the adb pull both need a file on the phone; this one
-            // is on the card. capFinish()/openSurvey() show them again.
-            document.getElementById('cap-log-step').style.display = 'none';
+            // A photo still logs against a card capture (by its card name);
+            // only the adb pull needs a file on the phone. No analysis either:
+            // the packets are on the card, so the find carries no signature.
+            document.getElementById('cap-log-step').style.display = '';
+            document.getElementById('cap-pull').hidden = true;
             lastAnalysis = null;
             paintAnalysis();
             document.getElementById('cap-idle').style.display = 'none';
@@ -1787,6 +1995,7 @@
                 (capStat.drops > 0 ? ', ' + capStat.drops + ' dropped — the air was busier than USB could carry' : ', none dropped');
             document.getElementById('cap-path').textContent = 'adb pull "' + path + '"';
             document.getElementById('cap-log-step').style.display = '';
+            document.getElementById('cap-pull').hidden = false;
             // Analyze the capture we just wrote, on the phone, and surface the
             // suspect signature. This is the "signature finder".
             lastAnalysis = null;
@@ -1806,18 +2015,22 @@
         }
 
         // =====================================================================
-        //  Opt-in, consented, encrypted location pins (evidence you choose).
+        //  Opt-in, consented location pins (evidence you choose).
         // =====================================================================
         // Default OFF. When ON and a known device is detected, we ask once per
         // device whether to drop a pin. A yes captures ONE location fix (never a
-        // continuous track) and stores it as ciphertext behind a PIN.
-        const RECORD_PREF_KEY = 'recordEnabled';
-        const PIN_STORE_KEY   = 'pinStoreV1';
+        // continuous track). Pins, finds and device labels live in the app's
+        // private storage, guarded by the phone's lock screen (2026-12-02: the
+        // old 4-digit PIN fell to one GPU in seconds once the blob was off the
+        // phone, so it was a prompt, not protection). Backup is off in the
+        // manifest so this never rides a cloud backup.
+        const RECORD_PREF_KEY  = 'recordEnabled';
+        const STORE_KEY        = 'pinStoreV3';
+        const LEGACY_STORE_KEY = 'pinStoreV1';   // the old AES blob; read only by migrateLegacyStore
         let recordEnabled = false;
-        let pinKey = null;            // CryptoKey, set once unlocked this session
-        let pinSalt = null;            // Uint8Array, persisted with the store
-        let pinsCache = [];            // decrypted pins, in memory only while unlocked
-        let findsCache = [];           // decrypted investigation "finds" (Finder page)
+        let pinsCache = [];            // location pins
+        let findsCache = [];           // investigation "finds" (Survey tab)
+        let labelsCache = {};          // upper-case MAC -> {name, icon}
         const handledMacs = new Set(); // asked-or-recorded this session (no re-prompt)
         let consentQueue = [];         // pending {match}
 
@@ -1831,6 +2044,24 @@
         }
         function unb64(s) { return Uint8Array.from(atob(s), c => c.charCodeAt(0)); }
 
+        function loadStore() {
+            let obj = null;
+            try { obj = JSON.parse(localStorage.getItem(STORE_KEY) || 'null'); } catch (e) {}
+            pinsCache = (obj && obj.pins) || [];
+            findsCache = (obj && obj.finds) || [];
+            labelsCache = (obj && obj.labels) || {};
+        }
+        // Name kept from the PIN days: every caller already says savePins().
+        async function savePins() {
+            const body = JSON.stringify({ v: 3, pins: pinsCache, finds: findsCache, labels: labelsCache });
+            try { localStorage.setItem(STORE_KEY, body); }
+            catch (e) { showToast('Could not save', '✕'); }
+        }
+
+        // ---- One-shot convert from the old PIN store ------------------------
+        function legacyStoreExists() {
+            try { return !!localStorage.getItem(LEGACY_STORE_KEY); } catch (e) { return false; }
+        }
         async function deriveKey(pin, saltBytes) {
             const enc = new TextEncoder();
             const base = await crypto.subtle.importKey('raw', enc.encode(pin), 'PBKDF2', false, ['deriveKey']);
@@ -1838,51 +2069,44 @@
                 { name: 'PBKDF2', salt: saltBytes, iterations: 150000, hash: 'SHA-256' },
                 base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
         }
-
-        function pinStoreExists() {
-            try { return !!localStorage.getItem(PIN_STORE_KEY); } catch (e) { return false; }
-        }
-
-        // Persists the whole encrypted store. v2 holds BOTH the simple location
-        // pins and the richer investigation "finds" (signature + photo + capture)
-        // in one AES-GCM blob under one PIN. (Name kept: it saves the store.)
-        async function savePins() {
-            if (!pinKey || !pinSalt) return;
-            const iv = crypto.getRandomValues(new Uint8Array(12));
-            const enc = new TextEncoder();
-            const body = JSON.stringify({ pins: pinsCache, finds: findsCache });
-            const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, pinKey, enc.encode(body));
-            const payload = { v: 2, salt: b64(pinSalt), iv: b64(iv), ct: b64(ct) };
-            try { localStorage.setItem(PIN_STORE_KEY, JSON.stringify(payload)); }
-            catch (e) { showToast('Could not save', '✕'); }
-        }
-
-        // Create a brand-new store with this PIN (first time recording).
-        async function createPinStore(pin) {
-            pinSalt = crypto.getRandomValues(new Uint8Array(16));
-            pinKey = await deriveKey(pin, pinSalt);
-            pinsCache = [];
-            findsCache = [];
-            await savePins();
-        }
-
-        // Unlock an existing store. Throws if the PIN is wrong (GCM auth fails).
-        async function unlockPins(pin) {
-            const raw = JSON.parse(localStorage.getItem(PIN_STORE_KEY));
-            const salt = unb64(raw.salt), iv = unb64(raw.iv), ct = unb64(raw.ct);
-            const key = await deriveKey(pin, salt);
-            const dec = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, ct); // throws on bad PIN
+        // Throws on a wrong PIN before touching anything. Merges into what is
+        // already saved (pins made after the upgrade, before converting), moves
+        // each photo out of shared Documents into private storage, and only then
+        // drops the old blob.
+        async function migrateLegacyStore(pin) {
+            const raw = JSON.parse(localStorage.getItem(LEGACY_STORE_KEY));
+            const key = await deriveKey(pin, unb64(raw.salt));
+            const dec = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(raw.iv) }, key, unb64(raw.ct));
             const obj = JSON.parse(new TextDecoder().decode(dec));
-            // v1 stored a bare pins array; v2 stores {pins, finds}. Migrate.
-            if (Array.isArray(obj)) { pinsCache = obj; findsCache = []; }
-            else { pinsCache = obj.pins || []; findsCache = obj.finds || []; }
-            pinKey = key; pinSalt = salt;
+            const pins = Array.isArray(obj) ? obj : (obj.pins || []);   // v1 was a bare array
+            const finds = Array.isArray(obj) ? [] : (obj.finds || []);
+            for (const f of finds) {
+                if (!f.photo || !/\.enc$/.test(f.photo) || !capNativeFs()) continue;
+                try {
+                    const r = await window.CapFilesystem.readFile({ path: f.photo, directory: window.CapDirectory.Documents });
+                    const buf = unb64(r.data);
+                    const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: buf.slice(0, 12) }, key, buf.slice(12));
+                    const name = 'photos/' + f.photo.replace(/^.*\//, '').replace(/\.enc$/, '.jpg');
+                    await window.CapFilesystem.writeFile({ path: name, data: b64(new Uint8Array(pt)), directory: window.CapDirectory.Data, recursive: true });
+                    try { await window.CapFilesystem.deleteFile({ path: f.photo, directory: window.CapDirectory.Documents }); } catch (e) {}
+                    f.photo = name;
+                } catch (e) { f.photo = null; }   // ponytail: an unreadable photo is dropped, the find is kept
+            }
+            pinsCache = pinsCache.concat(pins);
+            findsCache = findsCache.concat(finds);
+            await savePins();
+            try { localStorage.removeItem(LEGACY_STORE_KEY); } catch (e) {}
+            return pins.length + finds.length;
         }
 
         function wipePins() {
-            try { localStorage.removeItem(PIN_STORE_KEY); } catch (e) {}
-            pinKey = null; pinSalt = null; pinsCache = []; findsCache = [];
+            if (capNativeFs()) findsCache.forEach(f => {
+                if (f.photo) window.CapFilesystem.deleteFile({ path: f.photo, directory: window.CapDirectory.Data }).catch(() => {});
+            });
+            try { localStorage.removeItem(STORE_KEY); localStorage.removeItem(LEGACY_STORE_KEY); } catch (e) {}
+            pinsCache = []; findsCache = []; labelsCache = {};
         }
+        loadStore();
 
         // ---- Location status ------------------------------------------------
         // A fix vaguer than this is worse than no fix: a pin is evidence of
@@ -2094,8 +2318,8 @@
 
         async function autoPin(m) {
             const fix = await m.fixP;
-            if (fix && fix.acc <= FIX_ACCURACY_MAX_M && pinKey) { await writePin(m, fix, true); return; }
-            // No fix, a vague one, or the store locked since: ask instead.
+            if (fix && fix.acc <= FIX_ACCURACY_MAX_M) { await writePin(m, fix, true); return; }
+            // No fix or a vague one: ask instead.
             consentQueue.push(m);
             if (consentQueue.length === 1) showNextConsent();
         }
@@ -2105,7 +2329,14 @@
             // With the filter off the device reports everything it hears, and
             // without this the app would ask permission to pin every phone on
             // the street. Pins are for things that actually matched.
-            if (!match.type && !match.rule) return;
+            // Weak hints and label-only rows ("Apple: iPhone") never ask: one
+            // filter-off drive with "always" tapped pinned 4,635 passers-by.
+            const band = bandOf(match);
+            if (band === 'none' || band === 'weak') return;
+            // Only what clears the board's beep line (CONF_ALERT_MIN): the phone
+            // must never claim more than the buzzer does. A list-only 60 (the
+            // Flock wildcard probe, a Find My device) is shown, never pinned.
+            if (!(match.confidence >= 70)) return;
             // Before handledMacs, so a device the filter skipped is still
             // offered if the filter widens later.
             // Before handledMacs for the same reason: un-muting a category must
@@ -2125,7 +2356,7 @@
             handledMacs.add(match.mac);
             // A copy: the fix must not ride the live row (liveMatches).
             const m = Object.assign({}, match, { fixP: sightingFix() });
-            if (pinAuto.has(categoryOf(match.type || match.rule).key) && pinKey) { autoPin(m); return; }
+            if (pinAuto.has(categoryOf(match.type || match.rule).key)) { autoPin(m); return; }
             consentQueue.push(m);
             if (consentQueue.length === 1) showNextConsent();
         }
@@ -2239,19 +2470,13 @@
                     if (consentQueue.length) setTimeout(showNextConsent, 300);
                     return;
                 }
-                // Ensure the store is unlocked / created before writing.
-                if (!pinKey) {
-                    pendingPinAction = async () => { await writePin(m, fix); };
-                    openPinGate(pinStoreExists() ? 'unlock' : 'create');
-                } else {
-                    await writePin(m, fix);
-                }
+                await writePin(m, fix);
             } catch (e) {
                 showToast('No GPS fix — pin not saved', '✕');
             }
             consentQueue.shift();
             // Same-kind devices queued behind a "Yes, always" go now.
-            while (consentQueue.length && pinKey &&
+            while (consentQueue.length &&
                    pinAuto.has(categoryOf(consentQueue[0].type || consentQueue[0].rule).key)) {
                 autoPin(consentQueue.shift());
             }
@@ -2269,62 +2494,48 @@
             showToast((auto ? 'Auto-pinned ' + cat.label + ' (' : 'Pin saved (') + pinsCache.length + ' total)', 'pin');
         }
 
-        // ---- PIN gate modal ----
-        let pendingPinAction = null;   // run after a successful unlock/create
-        let pinGateMode = 'unlock';    // 'unlock' | 'create'
-        function openPinGate(mode) {
-            pinGateMode = mode;
+        // ---- Convert the old PIN store (one time) ----
+        function convertLegacyStore() {
             document.getElementById('pin-input').value = '';
-            document.getElementById('pin-gate-title').textContent =
-                mode === 'create' ? 'Set a PIN to protect your pins' : 'Enter PIN to unlock pins';
-            document.getElementById('pin-gate-submit').textContent =
-                mode === 'create' ? 'Set PIN' : 'Unlock';
             document.getElementById('pin-error').textContent = '';
             document.getElementById('pin-gate-modal').classList.add('active');
             setTimeout(() => document.getElementById('pin-input').focus(), 100);
         }
         function closePinGate() {
             document.getElementById('pin-gate-modal').classList.remove('active');
-            pendingPinAction = null;
         }
         async function submitPin() {
             const pin = document.getElementById('pin-input').value;
-            if (!pin || pin.length < 4) {
-                document.getElementById('pin-error').textContent = 'Use at least 4 digits/characters.';
-                return;
-            }
-            try {
-                if (pinGateMode === 'create') await createPinStore(pin);
-                else await unlockPins(pin);
-                document.getElementById('pin-gate-modal').classList.remove('active');
-                const act = pendingPinAction; pendingPinAction = null;
-                if (act) await act();
-            } catch (e) {
-                document.getElementById('pin-error').textContent = 'Wrong PIN — nothing revealed.';
-            }
+            if (!pin) return;
+            let n;
+            try { n = await migrateLegacyStore(pin); }
+            catch (e) { document.getElementById('pin-error').textContent = 'Wrong PIN. Nothing changed.'; return; }
+            closePinGate();
+            renderPins(); renderFinds(); paintLogSession();
+            showToast('Converted ' + n + ' pins and finds', '✓');
         }
+        function discardLegacyStore() {
+            if (!confirm('Delete the old locked pins and finds without opening them? This cannot be undone.')) return;
+            try { localStorage.removeItem(LEGACY_STORE_KEY); } catch (e) {}
+            closePinGate();
+            renderPins(); renderFinds();
+            showToast('Old pins deleted', 'trash');
+        }
+        const LEGACY_NOTE = '<div class="scope-empty">Older pins are still locked with your old PIN.<br>' +
+            '<button class="ctrl-btn" style="margin-top:0.7rem" onclick="convertLegacyStore()">Convert</button></div>';
 
         // ---- Pins view / export ----
-        // Pins live in the Survey tab beside the logged finds: same encrypted
-        // store, same PIN, same kind of record. Opening the tab never prompts
-        // for the PIN -- only "Unlock to view" does.
+        // Pins live in the Survey tab beside the logged finds: same store,
+        // same kind of record.
         function openPins() { showTab('survey'); }
-        function unlockPinsView() {
-            pendingPinAction = () => { renderPins(); renderFinds(); };
-            openPinGate('unlock');
-        }
         function renderPins() {
             const body = document.getElementById('pins-body');
             if (!body) return;
-            if (!pinKey && pinStoreExists()) {
-                body.innerHTML = '<div class="scope-empty">Saved pins are locked.<br>' +
-                    '<button class="ctrl-btn" style="margin-top:0.7rem" onclick="unlockPinsView()">Unlock to view</button></div>';
-                return;
-            }
+            const legacy = legacyStoreExists() ? LEGACY_NOTE : '';
             if (pinsCache.length === 0) {
-                body.innerHTML = '<div class="scope-empty">No pins yet. Tap <strong>Record</strong> on the Sweep screen and confirm a device to drop one.</div>';
+                body.innerHTML = legacy || '<div class="scope-empty">No pins yet. Tap <strong>Record</strong> on the Sweep screen and confirm a device to drop one.</div>';
             } else {
-                body.innerHTML = pinsCache.map((p, i) => {
+                body.innerHTML = legacy + pinsCache.map((p, i) => {
                     const cat = categoryOf(p.category);
                     return '<div class="scope-row" style="border-left:4px solid ' + cat.color + '">' +
                         '<div class="scope-main">' +
@@ -2342,9 +2553,9 @@
             await savePins();
             renderPins();
         }
-        // One store, one key: this takes the logged finds and their photos too.
+        // One store: this takes the logged finds, their photos and device labels too.
         function wipePinsConfirm() {
-            if (!confirm('Delete every saved pin and logged find permanently? This cannot be undone.')) return;
+            if (!confirm('Delete every saved pin, logged find, photo and device label permanently? This cannot be undone.')) return;
             wipePins();
             renderPins();
             renderFinds();
@@ -2386,33 +2597,10 @@
         //  Camera evidence: a photo + GPS pin of a surveillance camera.
         // =====================================================================
         // Triggered from the capture-done screen so the photo and GPS are tied
-        // to that camera's packet capture. The photo is encrypted with the SAME
-        // PIN key as the pins (AES-GCM, its own IV) and stored as a file --
-        // photos are far too big for the localStorage pin blob. Both the pin
-        // index and the photo are ciphertext; nothing readable is written by us.
-        // (The OS camera keeps its own temp copy of the shot -- we encrypt what
-        // we store, we can't scrub the OS cache. The button says so.)
-        async function encryptBytes(bytes) {
-            const iv = crypto.getRandomValues(new Uint8Array(12));
-            const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, pinKey, bytes);
-            const out = new Uint8Array(12 + ct.byteLength);
-            out.set(iv, 0);
-            out.set(new Uint8Array(ct), 12);
-            return out;
-        }
-        async function decryptBytes(buf) {
-            const iv = buf.slice(0, 12), ct = buf.slice(12);
-            const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, pinKey, ct);
-            return new Uint8Array(pt);
-        }
-
-        // Run cb once the pin store is unlocked. Reuses the PIN gate: unlock an
-        // existing store, or create one on first use.
-        function ensurePinUnlocked(cb) {
-            if (pinKey) { cb(); return; }
-            pendingPinAction = cb;
-            openPinGate(pinStoreExists() ? 'unlock' : 'create');
-        }
+        // to that camera's packet capture. The photo is a file in the app's
+        // private storage (Directory.Data), never shared Documents -- photos are
+        // far too big for the localStorage store. (The OS camera keeps its own
+        // temp copy of the shot; we can't scrub the OS cache. The note says so.)
 
         // The analysis of the most recent capture, so "Log this device" can
         // auto-attach the detected signature.
@@ -2530,29 +2718,28 @@
         async function logDevice(category) {
             category = category || 'Unconfirmed';
             if (!window.Camera || !capNativeFs()) { showToast('Camera unavailable on this platform', '✕'); return; }
-            ensurePinUnlocked(async () => {
+            {
                 const sig = lastAnalysis && lastAnalysis.signature ? lastAnalysis.signature : null;
                 // Android can kill the app while the camera is in front, and the
                 // photo then comes back through appRestoredResult to a fresh app
-                // that has lost lastAnalysis and the PIN key. Stash what the find
+                // that has lost lastAnalysis. Stash what the find
                 // needs; the capture file beside it is already plaintext on disk.
-                try { localStorage.setItem(PENDING_FIND_KEY, JSON.stringify({ sig: sig, capture: capFileName || null, category: category })); } catch (e) {}
+                try { localStorage.setItem(PENDING_FIND_KEY, JSON.stringify({ sig: sig, capture: capFileName || capSdFile || null, category: category })); } catch (e) {}
                 let shot;
                 try {
                     shot = await window.Camera.getPhoto({ quality: 70, allowEditing: false, resultType: 'base64', source: 'CAMERA', saveToGallery: false });
                 } catch (e) { showToast('Photo cancelled', '…'); return; }
                 if (!shot || !shot.base64String) { showToast('No photo taken', '✕'); return; }
-                await saveFindFromShot(shot.base64String, sig, capFileName || null, category);
-            });
+                await saveFindFromShot(shot.base64String, sig, capFileName || capSdFile || null, category);
+            }
         }
 
         const PENDING_FIND_KEY = 'pendingFind';
         async function saveFindFromShot(base64, sig, capture, category) {
                 let photoName = null;
                 try {
-                    const enc = await encryptBytes(unb64(base64));
-                    photoName = 'signalsweep-photos/dev-' + Date.now() + '.enc';
-                    await window.CapFilesystem.writeFile({ path: photoName, data: b64(enc), directory: window.CapDirectory.Documents, recursive: true });
+                    photoName = 'photos/dev-' + Date.now() + '.jpg';
+                    await window.CapFilesystem.writeFile({ path: photoName, data: base64, directory: window.CapDirectory.Data, recursive: true });
                 } catch (e) { showToast('Could not save the photo', '✕'); return; }
                 const find = {
                     id: 'f' + Date.now(), ts: Date.now(),
@@ -2587,15 +2774,12 @@
                 let ctx = {};
                 try { ctx = JSON.parse(localStorage.getItem(PENDING_FIND_KEY)) || {}; } catch (e) {}
                 openFinder();
-                showToast('Android restarted the app — unlock to save the photo', 'camera');
-                ensurePinUnlocked(() => saveFindFromShot(r.data.base64String, ctx.sig || null, ctx.capture || null, ctx.category || 'Unconfirmed'));
+                saveFindFromShot(r.data.base64String, ctx.sig || null, ctx.capture || null, ctx.category || 'Unconfirmed');
             });
         }
 
-        // Full evidence bundle for DeFlock verification: decrypt photos, write
-        // coordinates (OSM + CSV), and copy the linked packet captures into one
-        // folder, then report where it landed.
-        // Full evidence bundle for DeFlock: decrypt each find's photo, write
+        // Full evidence bundle for DeFlock: copy each find's photo out of
+        // private storage, write
         // coordinates + signature (OSM + CSV), and copy the linked raw captures
         // into one folder. A find with no GPS yet still exports photo + signature
         // + capture -- just no OSM node.
@@ -2616,7 +2800,7 @@
         }
         async function exportEvidenceBundle() {
             if (!capNativeFs()) { showToast('File storage unavailable', '✕'); return; }
-            ensurePinUnlocked(async () => {
+            {
                 if (!findsCache.length) { showToast('Nothing to export yet — tap a survey, then Log this device', 'info'); return; }
                 const dir = 'signalsweep-evidence-' + capStamp();
                 const D = window.CapDirectory.Documents, U = window.CapEncoding.UTF8;
@@ -2634,9 +2818,8 @@
                     osm += findOsmNode(f, i, sigLabel, photoOut);
                     if (f.photo) {
                         try {
-                            const r = await window.CapFilesystem.readFile({ path: f.photo, directory: D });
-                            const pt = await decryptBytes(unb64(r.data));
-                            await window.CapFilesystem.writeFile({ path: dir + '/' + photoOut, data: b64(pt), directory: D, recursive: true });
+                            const r = await window.CapFilesystem.readFile({ path: f.photo, directory: window.CapDirectory.Data });
+                            await window.CapFilesystem.writeFile({ path: dir + '/' + photoOut, data: r.data, directory: D, recursive: true });
                             photos++;
                         } catch (e) {}
                     }
@@ -2652,7 +2835,7 @@
                 await window.CapFilesystem.writeFile({ path: dir + '/cameras.csv', data: csv, directory: D, encoding: U, recursive: true });
                 await window.CapFilesystem.writeFile({ path: dir + '/cameras.osm', data: osm, directory: D, encoding: U, recursive: true });
                 showToast(findsCache.length + ' finds · ' + photos + ' photos → Documents/' + dir, '✓');
-            });
+            }
         }
 
         // ---- The Survey tab (investigation workflow) ----
@@ -2660,10 +2843,6 @@
         // flow and the onclicks already call, and they now just move tabs.
         function openFinder() { showTab('survey'); }
         function closeFinder() { showTab('sweep'); }
-        function unlockFindsView() {
-            pendingPinAction = renderFinds;
-            openPinGate(pinStoreExists() ? 'unlock' : 'create');
-        }
         // Every capture on the phone is a survey. The list reads the .sscap files
         // themselves, so viewing needs no PIN and keeps no second history.
         // ponytail: verdicts are computed on tap, not per row; analyzing every
@@ -2686,19 +2865,15 @@
             const cnt = document.getElementById('finds-count');
             if (!el) return;
             const surveys = await listSurveys();
-            const locked = !pinKey && pinStoreExists();
             if (cnt) cnt.textContent = surveys.length;
             const byCap = {};
-            if (!locked) findsCache.forEach((f, i) => { (byCap[f.capture] = byCap[f.capture] || []).push(i); });
+            findsCache.forEach((f, i) => { (byCap[f.capture] = byCap[f.capture] || []).push(i); });
             const photoLine = i => {
                 const f = findsCache[i];
                 const loc = f.lat != null ? f.lat.toFixed(5) + ', ' + f.lng.toFixed(5) + ' · ±' + Math.round(f.acc) + 'm' : ico('alert') + ' no location yet';
                 return '<div class="scope-sub">' + ico('camera') + ' ' + loc + ' · <a href="#" onclick="event.stopPropagation();deleteFind(' + i + ');return false">remove</a></div>';
             };
-            let html = locked
-                ? '<div class="scope-empty">Photos and locations are locked. ' +
-                  '<button class="ctrl-btn" style="margin-top:0.5rem" onclick="unlockFindsView()">Unlock</button></div>'
-                : '';
+            let html = legacyStoreExists() ? LEGACY_NOTE : '';
             html += surveys.map(s => {
                 const mine = byCap[s.name] || [];
                 return '<div class="scope-row" style="border-left:4px solid var(--accent-cyan)">' +
@@ -2711,7 +2886,7 @@
                 '</div>';
             }).join('');
             // Logged photos whose capture is gone (deleted, or logged without one).
-            const orphans = locked ? [] : findsCache.map((f, i) => i).filter(i => !surveys.some(s => s.name === findsCache[i].capture));
+            const orphans = findsCache.map((f, i) => i).filter(i => !surveys.some(s => s.name === findsCache[i].capture));
             if (!surveys.length && !orphans.length) {
                 el.innerHTML = html + '<div class="scope-empty">No surveys yet. Capture an environment above.</div>';
                 return;
@@ -2747,6 +2922,7 @@
                 (lastAnalysis.wifi + lastAnalysis.ble) + ' packets (' + lastAnalysis.wifi + ' WiFi, ' + lastAnalysis.ble + ' BLE)';
             document.getElementById('cap-path').textContent = 'adb pull "/sdcard/Documents/' + name + '"';
             document.getElementById('cap-log-step').style.display = '';
+            document.getElementById('cap-pull').hidden = false;
             paintAnalysis();
             document.getElementById('cap-idle').style.display = 'none';
             document.getElementById('cap-running').style.display = 'none';
@@ -2769,7 +2945,7 @@
         function deleteFind(i) {
             const f = findsCache[i];
             if (f && f.photo && window.CapFilesystem) {
-                try { window.CapFilesystem.deleteFile({ path: f.photo, directory: window.CapDirectory.Documents }); } catch (e) {}
+                window.CapFilesystem.deleteFile({ path: f.photo, directory: window.CapDirectory.Data }).catch(() => {});
             }
             findsCache.splice(i, 1);
             savePins();
@@ -2838,6 +3014,7 @@
         // connect (CMD:CFG) rather than have the firmware push it every second;
         // identity is static config and the 1 Hz payload is the tight budget.
         function applyConfigToSettings(cfg) {
+            if (typeof cfg.uptime === 'number') setTimeout(function () { readPendingLog(cfg.ble_name); }, 1500);
             const nameEl = document.getElementById('cfg-name');
             const rndEl  = document.getElementById('cfg-randmac');
             if (nameEl && typeof cfg.ble_name === 'string') nameEl.value = cfg.ble_name;
@@ -3210,7 +3387,7 @@
             const secsNow = bootAt === null ? logSecsNow
                 : Math.max(logSecsNow, Math.floor((Date.now() - bootAt) / 1000));
             logSession = {
-                boot: logBootNow, secs: secsNow, at: Date.now(),
+                boot: logBootNow, secs: secsNow, at: Date.now(), dev: devName || '',
                 alerts0: (alertCount === null ? 0 : alertCount),
                 pins0: pinsCache.length,
                 // Remember whether the pin prompt was already armed, so Stop
@@ -3223,9 +3400,40 @@
             paintRecord();
             paintLogSession();
             showToast('Recording — the board is logging', '●');
-            // Auto-pin writes without a prompt, so the store must already be
-            // open. Ask now, while parked; skip it and this drive just asks.
-            if (pinAuto.size && !pinKey) openPinGate(pinStoreExists() ? 'unlock' : 'create');
+        }
+
+        // A recording ends when the link does (field, 2026-12-01: a dropped
+        // link left REC running for an hour). The board kept logging, so the
+        // bookmark is parked and read back on the next connect to that board.
+        const LOG_PENDING_KEY = 'logPendingRead';
+        function endLogSessionOnDrop() {
+            if (!logSession) return;
+            const sess = logSession;
+            logSession = null;
+            try { localStorage.removeItem(LOG_SESSION_KEY); localStorage.setItem(LOG_PENDING_KEY, JSON.stringify(Object.assign({ parkedAt: Date.now() }, sess))); } catch (e) {}
+            recordEnabled = !!sess.wasRecording;
+            try { localStorage.setItem(RECORD_PREF_KEY, recordEnabled ? '1' : '0'); } catch (e) {}
+            paintRecord();
+            paintLogSession();
+            showToast('Recording stopped: board disconnected. Reconnect and it saves the log.', '○');
+        }
+        function readPendingLog(cfgName) {
+            let sess = null;
+            try { sess = JSON.parse(localStorage.getItem(LOG_PENDING_KEY) || 'null'); localStorage.removeItem(LOG_PENDING_KEY); } catch (e) {}
+            if (!sess) return;
+            // Another board's boot numbers mean nothing here.
+            if (sess.dev && cfgName && sess.dev !== cfgName) { showToast('Recording was on ' + sess.dev + ', not read back', '○'); return; }
+            // A blip (the 2026-12-01 USB -71, a quick replug) carries the
+            // recording on rather than ending it; the board logged throughout.
+            if (Date.now() - (sess.parkedAt || 0) < 60000) {
+                delete sess.parkedAt;
+                logSession = sess; recordEnabled = true;
+                try { localStorage.setItem(LOG_SESSION_KEY, JSON.stringify(sess)); localStorage.setItem(RECORD_PREF_KEY, '1'); } catch (e) {}
+                paintRecord(); paintLogSession();
+                showToast('Reconnected: still recording', '✓');
+                return;
+            }
+            saveAlertLog(false, sess);
         }
 
         function stopLogSession() {
@@ -3494,7 +3702,23 @@
             showToast(overBle ? 'Receive-only — tap BOOT to return' : 'Receive-only — radio quiet', '●');
         }
 
+        // Park the board's Wi-Fi hopper on one channel (0 sweeps again). The
+        // banner and the row buttons repaint from the next push, not from here.
+        function setChanLock(ch) {
+            sendCommand({ chan: ch });
+            showToast(ch ? 'Locking to channel ' + ch : 'Sweeping all channels', 'antenna');
+        }
+
+        function paintLock() {
+            const bar = document.getElementById('lock-bar');
+            if (!bar) return;
+            bar.hidden = !lockCh;
+            if (lockCh) bar.textContent = 'Locked: ch ' + lockCh + ' · other channels unheard · tap to unlock';
+        }
+
         function syncDeviceState(data) {
+            const devLock = Number(data.lock) || 0;
+            if (devLock !== lockCh) { lockCh = devLock; paintLock(); }
             const devHunt = data.hunt || '';
             if (devHunt.toUpperCase() !== huntMac.toUpperCase()) {
                 huntMac = devHunt;
@@ -4397,7 +4621,7 @@
                 });
                 // Picking a board the OS is already connected to throws; that
                 // is success, not failure.
-                try { await window.BleClient.connect(device.deviceId, () => onDeviceDisconnected()); } catch (e) { /* already connected */ }
+                try { await window.BleClient.connect(device.deviceId, () => onDeviceDisconnected('ble link dropped')); } catch (e) { /* already connected */ }
                 bleDevice = device;
                 await subscribeNative(device.deviceId);
                 rememberDevice(device.deviceId);
@@ -4452,7 +4676,7 @@
                     if (connectionType !== 'BLE' || !bleDevice) {
                         // A recreated page gets a fresh plugin with no GATT client
                         // of its own; connect() first (already-connected is success).
-                        try { await window.BleClient.connect(device.deviceId, () => onDeviceDisconnected()); } catch (e) {}
+                        try { await window.BleClient.connect(device.deviceId, () => onDeviceDisconnected('ble link dropped')); } catch (e) {}
                         bleDevice = device;
                         await subscribeNative(device.deviceId);
                         wantConnection = true;
@@ -4460,7 +4684,7 @@
                         updateConnectionUI(true, 'BLE');
                     }
                 } else if (connectionType === 'BLE') {
-                    onDeviceDisconnected();
+                    onDeviceDisconnected('ble gone on resume');
                 }
             } catch (e) {
                 console.warn('reconcileConnection error:', e);
@@ -4643,7 +4867,7 @@
                 }));
                 usbListeners.push(await window.UsbSerial.addListener('detached', () => {
                     showToast('USB device unplugged', '✕');
-                    onDeviceDisconnected();
+                    onDeviceDisconnected('usb detached');
                 }));
                 // The plugin discards its reader on a stream error, so no more
                 // data will ever arrive. Only warning here left the app showing
@@ -4651,7 +4875,8 @@
                 usbListeners.push(await window.UsbSerial.addListener('error', (ev) => {
                     console.warn('USB stream error:', ev && ev.message);
                     showToast('USB link lost — reconnect', '✕');
-                    onDeviceDisconnected();
+                    onDeviceDisconnected('usb stream error: ' + (ev && ev.message));
+                    setTimeout(reopenUsbQuietly, 1500);
                 }));
 
                 await window.UsbSerial.startReading({ portId });
@@ -4663,6 +4888,18 @@
                 updateConnectionUI(false);
                 showToast(friendlyError('USB connect', err), '✕');
             }
+        }
+
+        // 2026-12-01: a drop was ONE USB transaction error (kernel EPROTO -71,
+        // screen on, app in front) with the board still enumerated. Reopen
+        // once if it is still there; an unplug lists nothing and stays quiet.
+        // ponytail: one retry; loop with backoff if blips come in runs.
+        async function reopenUsbQuietly() {
+            if (usbPortId || connectionType) return;
+            try {
+                const { devices } = await window.UsbSerial.listDevices();
+                if ((devices || []).some(d => d.vendorId === USB_VID_ESPRESSIF && d.hasPermission)) connectNativeUsb();
+            } catch (e) {}
         }
 
         async function teardownUsb() {
@@ -4731,7 +4968,7 @@
             } catch (err) {
                 console.error('Serial read loop error:', err);
             } finally {
-                onDeviceDisconnected();
+                onDeviceDisconnected('serial read ended');
             }
         }
 
@@ -4890,7 +5127,7 @@
             }
             if (port) { try { await port.close(); } catch (e) { console.warn('serial close failed', e); } }
             serialPort = null;
-            onDeviceDisconnected();
+            onDeviceDisconnected('user disconnect');
         }
 
         // ---- Auto-reconnect (BLE only) ----
@@ -4930,7 +5167,7 @@
                     } catch (e) {}
                     if (!id) { try { id = localStorage.getItem(LAST_DEVICE_KEY); } catch (e) {} }
                     if (!id) return false;
-                    await window.BleClient.connect(id, () => onDeviceDisconnected());
+                    await window.BleClient.connect(id, () => onDeviceDisconnected('ble link dropped'));
                     await subscribeNative(id);
                     bleDevice = { deviceId: id };
                     updateConnectionUI(true, 'BLE');
@@ -4943,7 +5180,20 @@
             }
             return false;
         }
-        function onDeviceDisconnected() {
+        // Why the link went, kept across reloads: a field drive dropped the
+        // link over and over with the cable attached and the board alive, and
+        // nothing said which path fired (2026-12-01). Read it back over CDP:
+        // localStorage.getItem('ssDisc'). Reasons and times only, no device data.
+        function noteDisconnect(why) {
+            try {
+                const a = JSON.parse(localStorage.getItem('ssDisc') || '[]');
+                a.push([new Date().toISOString(), connectionType || '-', why || '?']);
+                localStorage.setItem('ssDisc', JSON.stringify(a.slice(-40)));
+            } catch (e) {}
+        }
+        function onDeviceDisconnected(why) {
+            noteDisconnect(why);
+            endLogSessionOnDrop();
             bleDevice = null; gattServer = null; rxCharacteristic = null; txCharacteristic = null;
             serialPort = null; serialReader = null; serialWriter = null;
             // Fire and forget: the cable may already be gone, in which case
@@ -4976,16 +5226,19 @@
         // about recording" set), because a flapping BLE link would otherwise
         // re-prompt for consent on every reconnect.
         function clearLiveState() {
+            lockCh = 0; paintLock();
             // A readback in flight will never complete once the link is gone --
             // fail it now rather than leave the promise hanging and lock out the
             // next attempt on "a readback is already running".
             if (logRx) logRx.fail('disconnected');
             liveMatches = {};
+            rankAt = {};
             mapFix = null;
             huntMac = '';
             huntTrace = [];
             expandedGroups = new Set();
             expandedRows = new Set();
+            expandedNets = new Set();
             // Per link, not per app session: a bad stretch on the last board
             // must not paint "updates lost" over the next one.
             rxOk = 0; rxDropped = 0;
@@ -5044,6 +5297,9 @@
                 const raw = localStorage.getItem(LOG_SESSION_KEY);
                 if (raw) logSession = JSON.parse(raw);
             } catch (e) { logSession = null; }
+            // Relaunched without a link (Android killed the app, or an update):
+            // same as a drop -- end it, read back on the next connect.
+            endLogSessionOnDrop();
             paintLogSession();
 
             checkApiSupport();
@@ -5239,7 +5495,25 @@
                     catOf({ rule: 'Lite-On Vendor IE (weak)', confidence: 30 }).key !== 'none';
                 results.weakIsNotACamera = bandOf(liveMatches['CC:00:02']) === 'weak' &&
                                            liveRows('alpr').length === 1;
+                // A shared-module Flock OUI (30) is a hint, not an ALPR.
+                results.lowTypedIsWeak = bandOf({ type: 'Flock Safety', rule: 'Flock Safety MAC', confidence: 30 }) === 'weak' &&
+                                         bandOf({ type: 'Flock Safety', confidence: 60 }) === 'alpr';
                 results.ssidCarried = liveMatches['CC:00:02'].ssid === 'NestCam_5G';
+                {   // Wi-Fi view groups by network; unnamed last; closed until tapped.
+                    const u = function (mac, o) { return { key: mac, members: [Object.assign({ mac: mac }, o)] }; };
+                    const multi = { key: 'N5', members: [{ mac: 'N5', ap: 1, ssid: 'DaVinci' }, { mac: 'N6', ap: 1, ssid: 'Frida' }] };
+                    const units = [u('N1', { ap: 0 }), u('N2', { ap: 1, ssid: 'Frida' }), multi,
+                                   u('N3', { ap: 0, net: 'Frida' }), u('N4', { ap: 0, net: 'Frida' })];
+                    const stub = function (x) { return '[' + x.key + ']'; };
+                    const shut = networksHtml(units, stub);
+                    expandedNets.add('Frida');
+                    const opened = networksHtml(units, stub);
+                    expandedNets = new Set();
+                    results.networksGroup = shut.indexOf('[') === -1 &&
+                        shut.indexOf('Frida') < shut.indexOf('No network name') &&
+                        shut.indexOf('2 APs · 2 clients') > 0 && shut.indexOf('DaVinci') > 0 &&
+                        opened.indexOf('[N2][N5][N3][N4]') > 0 && opened.indexOf('[N1]') === -1;
+                }
 
                 setRadio('WiFi');
                 results.radioWifi = liveRows('all').length === 2;
@@ -5591,42 +5865,81 @@
                                              huntTrace.length === 0 && huntMac === '' &&
                                              ignoredMacs.size === 0;
 
-                // Crypto round-trip: create → save → reload → unlock
-                await createPinStore('1234');
-                pinsCache.push({ mac: 'AA:BB', category: 'ALPR / Camera', lat: 30.2, lng: -92.0, acc: 5, ts: 1 });
+                // Store round-trip: plaintext v3, pins + finds + labels.
+                pinsCache = [{ mac: 'AA:BB', category: 'ALPR / Camera', lat: 30.2, lng: -92.0, acc: 5, ts: 1 }];
+                findsCache = [{ id: 'f1', category: 'ALPR / Camera', signature: { label: 'Flock IE', sampleMac: 'aa:bb' }, photo: null, capture: 'c.sscap', lat: null, lng: null, acc: null, ts: 1 }];
+                labelsCache = { 'AA:BB:CC:00:00:01': { name: 'Kitchen plug', icon: 'plug' } };
                 await savePins();
-                pinKey = null; pinsCache = [];
-                await unlockPins('1234');
-                results.cryptoRoundTrip = pinsCache.length === 1 && pinsCache[0].mac === 'AA:BB';
-                // Photo bytes encrypt->decrypt on the same PIN key (the camera
-                // evidence path). Includes high bytes to catch any text mangling.
-                const photoBytes = new Uint8Array([0, 1, 2, 250, 251, 252, 255, 128, 64]);
-                const encP = await encryptBytes(photoBytes);
-                const decP = await decryptBytes(encP);
-                // A real camera photo is megabytes; the tiny case above never
-                // tripped the old spread-based b64() that overflowed at ~0.5 MB.
-                const bigPhoto = new Uint8Array(3 * 1048576).map((_, i) => (i * 131) & 0xff);
-                let bigOk = false;
-                try {
-                    const back = await decryptBytes(unb64(b64(await encryptBytes(bigPhoto))));
-                    bigOk = back.length === bigPhoto.length && back.every((b, i) => b === bigPhoto[i]);
-                } catch (e) {}
-                results.photoRoundTrip = decP.length === photoBytes.length &&
-                                         decP.every((b, i) => b === photoBytes[i]) && bigOk;
-                // Wrong PIN reveals nothing
-                pinKey = null; pinsCache = [];
-                let wrongFailed = false;
-                try { await unlockPins('9999'); } catch (e) { wrongFailed = true; }
-                results.wrongPinRejected = wrongFailed && pinsCache.length === 0;
-
-                // Finds persist in the same encrypted store as pins.
-                await createPinStore('1234');
-                findsCache.push({ id: 'f1', category: 'ALPR / Camera', signature: { label: 'Flock IE', sampleMac: 'aa:bb' }, photo: null, capture: 'c.sscap', lat: null, lng: null, acc: null, ts: 1 });
-                pinsCache.push({ mac: 'PP', category: 'ALPR / Camera', lat: 1, lng: 2, acc: 5, ts: 1 });
-                await savePins();
-                pinKey = null; pinsCache = []; findsCache = [];
-                await unlockPins('1234');
-                results.findsRoundTrip = findsCache.length === 1 && findsCache[0].signature.label === 'Flock IE' && pinsCache.length === 1;
+                pinsCache = []; findsCache = []; labelsCache = {};
+                loadStore();
+                results.storeRoundTrip = pinsCache.length === 1 && pinsCache[0].mac === 'AA:BB' &&
+                    findsCache[0].signature.label === 'Flock IE' &&
+                    labelsCache['AA:BB:CC:00:00:01'].icon === 'plug' &&
+                    JSON.parse(localStorage.getItem(STORE_KEY)).v === 3;
+                // A real camera photo is megabytes; the old spread-based b64()
+                // overflowed the call stack at ~0.5 MB.
+                {
+                    const big = new Uint8Array(3 * 1048576).map((_, i) => (i * 131) & 0xff);
+                    const back = unb64(b64(big));
+                    results.b64Chunked = back.length === big.length && back.every((b, i) => b === big[i]);
+                }
+                // The one-shot convert from the old PIN store.
+                {
+                    const legacyBlob = async (obj) => {
+                        const salt = crypto.getRandomValues(new Uint8Array(16));
+                        const key = await deriveKey('1234', salt);
+                        const iv = crypto.getRandomValues(new Uint8Array(12));
+                        const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, new TextEncoder().encode(JSON.stringify(obj)));
+                        localStorage.setItem(LEGACY_STORE_KEY, JSON.stringify({ v: 2, salt: b64(salt), iv: b64(iv), ct: b64(ct) }));
+                    };
+                    await legacyBlob({ pins: [{ mac: 'OLD', lat: 1, lng: 2, acc: 3, ts: 1, category: 'x' }], finds: [{ id: 'fo', photo: null }] });
+                    pinsCache = [{ mac: 'NEW', lat: 1, lng: 2, acc: 3, ts: 2, category: 'x' }]; findsCache = []; await savePins();
+                    let threw = false;
+                    try { await migrateLegacyStore('9999'); } catch (e) { threw = true; }
+                    results.legacyWrongPin = threw && legacyStoreExists() && pinsCache.length === 1 && findsCache.length === 0;
+                    const n = await migrateLegacyStore('1234');
+                    results.legacyMergeKeepsNew = n === 2 && pinsCache.map(p => p.mac).join() === 'NEW,OLD' &&
+                        findsCache.length === 1 && !legacyStoreExists() &&
+                        JSON.parse(localStorage.getItem(STORE_KEY)).pins.length === 2;
+                    await legacyBlob([{ mac: 'V1', lat: 1, lng: 2, acc: 3, ts: 1, category: 'x' }]);
+                    pinsCache = []; findsCache = [];
+                    await migrateLegacyStore('1234');
+                    results.legacyV1 = pinsCache.length === 1 && pinsCache[0].mac === 'V1' && findsCache.length === 0;
+                }
+                // Device labels: stable addresses only, title first, escaped, and
+                // a name never changes what the device is.
+                {
+                    labelsCache = { '00:11:22:33:44:55': { name: 'Kitchen <b>plug</b>', icon: 'plug' },
+                                    '02:11:22:33:44:55': { name: 'Rotating', icon: 'plug' } };
+                    const pub = { mac: '00:11:22:33:44:55', protocol: 'WiFi', rssi: -50, name: 'esp32' };
+                    const rnd = { mac: '02:11:22:33:44:55', protocol: 'WiFi', rssi: -50 };
+                    results.labelStableOnly = !!labelOf(pub) && labelOf(rnd) === null && rowTitle(rnd) !== 'Rotating';
+                    // A label sits beside the device's own name, never over it.
+                    results.labelTitle = rowTitle(pub) === 'esp32' &&
+                        rowCopyText(pub).indexOf('Kitchen <b>plug</b> · esp32') === 0 &&
+                        labelChip(rnd) === '';
+                    results.labelEscaped = labelChip(pub).indexOf('Kitchen &lt;b&gt;plug&lt;/b&gt;') > 0 &&
+                        labelChip(pub).indexOf('<b>') < 0;
+                    results.labelNoCategoryChange = catOf(pub).key === 'none';
+                    results.labelIcons = LABEL_ICONS.length === 12 && labelIcon('router') === 'antenna' &&
+                        labelIcon('other') === 'tag' && labelIcon('plug') === 'plug';
+                    // Save / remove: trimmed, capped, persisted; blank never saves.
+                    labelsCache = {};
+                    const okSave = saveLabelFor('aa:bb:cc:dd:ee:01', '  Den TV  ', 'tv') &&
+                        !saveLabelFor('aa:bb:cc:dd:ee:02', '   ', 'tv');
+                    loadStore();
+                    const persisted = labelsCache['AA:BB:CC:DD:EE:01'] && labelsCache['AA:BB:CC:DD:EE:01'].name === 'Den TV' &&
+                        !labelsCache['AA:BB:CC:DD:EE:02'];
+                    saveLabelFor('aa:bb:cc:dd:ee:03', 'x'.repeat(80), 'nope');
+                    const capped = labelsCache['AA:BB:CC:DD:EE:03'].name.length === 32 && labelsCache['AA:BB:CC:DD:EE:03'].icon === 'other';
+                    removeLabelFor('aa:bb:cc:dd:ee:01'); loadStore();
+                    results.labelSaveRemove = okSave && persisted && capped && !labelsCache['AA:BB:CC:DD:EE:01'];
+                    labelsCache = {};
+                }
+                // Delete all takes the labels too.
+                labelsCache = { X: { name: 'a', icon: 'plug' } }; await savePins();
+                wipePins();
+                results.wipeClearsLabels = Object.keys(labelsCache).length === 0 && !localStorage.getItem(STORE_KEY);
 
                 // Pins: "Yes, always" pins a category without a prompt, and every
                 // pin carries the fix from FIRST SIGHTING, not from the tap.
@@ -5643,16 +5956,47 @@
                     fixN = 100;                  // a fix taken at the tap would read 101
                     await consentYes();
                     results.pinAutoSightingFix = autoOk && pinsCache.length === 2 && pinsCache[1].lat === 11;
-                    // A vague fix, or a locked store, falls back to asking.
+                    // A vague fix falls back to asking.
                     sightFix = null; getFix = () => Promise.resolve({ lat: 1, lng: 2, acc: 500 });
                     ingestTargets([{ mac: 'EE:00:03', type: 'Tracker', rssi: -60, confidence: 80 }]);
                     await new Promise(r => setTimeout(r, 30));
-                    const k = pinKey; pinKey = null; sightFix = null;
-                    getFix = () => Promise.resolve({ lat: 1, lng: 2, acc: 5 });
-                    ingestTargets([{ mac: 'EE:00:04', type: 'Tracker', rssi: -60, confidence: 80 }]);
-                    results.pinAutoFallsBack = pinsCache.length === 2 && consentQueue.length === 2;
-                    pinKey = k; getFix = realFix; sightFix = null; pinAuto = new Set();
+                    results.pinAutoFallsBack = pinsCache.length === 2 && consentQueue.length === 1;
+                    // Weak hints and label-only rows never pin or ask, even with auto on.
+                    pinAuto = new Set(['none', 'other', 'alpr']);
+                    ingestTargets([{ mac: 'EE:00:05', type: 'Flock Safety', matched_rule: 'Flock Safety MAC', rssi: -90, confidence: 30 },
+                                   { mac: 'EE:00:06', matched_rule: 'Apple: iPhone/iPad/Mac', rssi: -70 },
+                                   { mac: 'EE:00:07', matched_rule: 'Lite-On Vendor IE (weak)', rssi: -70, confidence: 30 },
+                                   { mac: 'EE:00:08', type: 'Flock Safety', matched_rule: 'Flock wildcard probe', rssi: -90, confidence: 60 }]);
+                    await new Promise(r => setTimeout(r, 30));
+                    results.noPinForHints = pinsCache.length === 2 && consentQueue.length === 1;
+                    getFix = realFix; sightFix = null; pinAuto = new Set();
                     recordEnabled = false; consentQueue = []; handledMacs.clear();
+                }
+                // A dropped link ends the recording and parks it for readback.
+                {
+                    const ls = logSession, re = recordEnabled, lsKey = localStorage.getItem(LOG_SESSION_KEY), rpKey = localStorage.getItem(RECORD_PREF_KEY);
+                    logSession = { boot: 3, secs: 9, at: Date.now(), alerts0: 0, pins0: 0, wasRecording: false };
+                    recordEnabled = true;
+                    endLogSessionOnDrop();
+                    const parked = JSON.parse(localStorage.getItem(LOG_PENDING_KEY) || 'null');
+                    results.recEndsOnDrop = logSession === null && !recordEnabled && !!parked && parked.boot === 3 && parked.secs === 9;
+                    // ...and a reconnect within a minute carries it on.
+                    readPendingLog('');
+                    results.recResumesOnBlip = !!logSession && logSession.boot === 3 && recordEnabled && !localStorage.getItem(LOG_PENDING_KEY);
+                    localStorage.removeItem(LOG_PENDING_KEY);
+                    if (lsKey === null) localStorage.removeItem(LOG_SESSION_KEY); else localStorage.setItem(LOG_SESSION_KEY, lsKey);
+                    if (rpKey !== null) localStorage.setItem(RECORD_PREF_KEY, rpKey);
+                    logSession = ls; recordEnabled = re;
+                }
+                // Long-press copy: one line, no repeated words, no empty fields.
+                results.rowCopy = rowCopyText({ mac: '02:00:00:00:00:01', name: 'Cam', rule: 'Cam', rssi: -60, ch: 6 })
+                    === 'Cam · 02:00:00:00:00:01 · -60 dBm · ch 6';
+                // Rank RSSI moves only on an 8 dB change.
+                {
+                    const m = { mac: 'RK:00', rssi: -60 };
+                    const a = rankRssi(m); m.rssi = -66; const b = rankRssi(m); m.rssi = -69; const c = rankRssi(m);
+                    delete rankAt['RK:00'];
+                    results.stableRank = a === -60 && b === -60 && c === -69;
                 }
                 // Only confirmed cameras with a fix become OSM nodes.
                 results.findOsmTags =
@@ -5661,19 +6005,6 @@
                     findOsmNode({ category: 'Unconfirmed', lat: 1, lng: 2 }, 0, 's', '') === '' &&
                     findOsmNode({ category: 'ALPR / Camera', lat: null, lng: null }, 0, 's', '') === '' &&
                     categoryOf('ALPR / Camera').key === 'alpr' && categoryOf('Surveillance Camera').key === 'alpr';
-
-                // v1 store (a bare pins array) still unlocks; finds default to [].
-                {
-                    const salt = crypto.getRandomValues(new Uint8Array(16));
-                    const key = await deriveKey('1234', salt);
-                    const iv = crypto.getRandomValues(new Uint8Array(12));
-                    const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key,
-                        new TextEncoder().encode(JSON.stringify([{ mac: 'OLD', lat: 1, lng: 2, acc: 3, ts: 1, category: 'x' }])));
-                    localStorage.setItem(PIN_STORE_KEY, JSON.stringify({ v: 1, salt: b64(salt), iv: b64(iv), ct: b64(ct) }));
-                    pinKey = null; pinsCache = []; findsCache = [];
-                    await unlockPins('1234');
-                    results.v1Migration = pinsCache.length === 1 && pinsCache[0].mac === 'OLD' && findsCache.length === 0;
-                }
 
                 // Alert log: a hand-built 16-byte record, laid out exactly as
                 // firmware/src/alert_log.h packs it, must decode to the values

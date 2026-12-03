@@ -76,6 +76,10 @@ struct WatcherTargetInfo {
     // Last Wi-Fi channel this target was heard on, 0 = unknown / BLE only. The
     // app turns it into a 2.4G / 5G badge; last heard wins.
     uint8_t wifiCh     = 0;
+    // The AP an associated client was heard sending data to (addr1 of a ToDS
+    // frame), all zero = none. Resolved to that AP's SSID at report time as
+    // "net". Only set by the data-frame path, which runs only with scanAll on.
+    uint8_t bssid[6]   = {0, 0, 0, 0, 0, 0};
 
     // Decoded ASTM F3411 Remote ID, populated only for drones (hasDrone).
     // Everything else leaves this zeroed and it never reaches the wire — the
@@ -217,6 +221,7 @@ bool getAlertLogEnabled();
  * watchersWifiChannelHopperTask().
  */
 int getHuntChannel();
+void setLockChannel(int ch);   // 0 = sweep; transient, never persisted
 
 /**
  * @brief How many times the buzzer has sounded a category alert since boot.

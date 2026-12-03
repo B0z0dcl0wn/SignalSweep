@@ -455,6 +455,12 @@ console.log('[signalsweep self-test] vendor lists ship: ok');
     const prefixes = [...block.matchAll(/\['([^']+)', '/g)].map(x => x[1]);
     const dead = prefixes.filter(p => !names.some(n => n.startsWith(p) && !/[a-z0-9]/.test(n.charAt(p.length))));
     if (prefixes.length < 40 || dead.length) { console.log('FAIL: brand prefixes', prefixes.length, 'dead:', dead); process.exit(1); }
+    // Camera-maker hints resolve the same way ('$' = the whole name).
+    const camBlock = (appSrc.match(/const CAMERA_MAKERS = \[([\s\S]*?)\];/) || [])[1] || '';
+    const cams = [...camBlock.matchAll(/'([^']+)'/g)].map(x => x[1]);
+    const camDead = cams.filter(p => p.endsWith('$') ? !names.includes(p.slice(0, -1))
+        : !names.some(n => n.startsWith(p) && !/[a-z0-9]/.test(n.charAt(p.length))));
+    if (cams.length < 15 || camDead.length) { console.log('FAIL: camera makers', cams.length, 'dead:', camDead); process.exit(1); }
     // Firmware labels are label-only: bleRole() is called only where no rule matched.
     const fwSrc = readFileSync(new URL('../firmware/src/mode_watchers_watch.cpp', import.meta.url), 'utf8');
     if (!/matchedRule\.length\(\) == 0\) \{[\s\S]{0,400}?bleRole\(advertisedDevice\)/.test(fwSrc)) {
@@ -571,6 +577,21 @@ if (!/startsWith\("flock-"\)/.test(ssidRule) || !/length\(\) == 12/.test(ssidRul
     flockFail.push('Flock SSID rule must be the "flock-" prefix at exactly 12 chars');
 if (/indexOf\(/.test(ssidRule)) flockFail.push('Flock SSID rule matches a substring again (fs_/pigvision) -- false positives on ordinary networks');
 
+// Associated clients (data frames, filter off only): client-sent frames only
+// (ToDS=1 FromDS=0), or a FromDS frame files the AP's RSSI under the client and
+// Hunt walks you to the router; confidence 0, so a client never beeps. Channel
+// lock is transient: a board that booted locked would be deaf with no sign of it.
+{
+    const dc = (fw.match(/static void noteDataClient[\s\S]*?\n\}/) || [''])[0];
+    if (!/ds != 0x01/.test(dc)) flockFail.push('noteDataClient must take only ToDS=1/FromDS=0 (client-sent) frames');
+    if (!/confidence = 0;/.test(dc) || /noteAlert/.test(dc)) flockFail.push('noteDataClient must list only (confidence 0, no noteAlert)');
+    if (!/scanAll \? WIFI_PROMIS_FILTER_MASK_DATA/.test(fw)) flockFail.push('DATA frames must be filtered in only while scanAll is on');
+    if (/put\w*\("(lock|chan)"/.test(fw)) flockFail.push('channel lock must never be persisted');
+    // Hunt parks on the target's real channel, never the one a frame was heard on (2.4 GHz leakage).
+    if (/huntChannel\s*=\s*packet->rx_ctrl\.channel/.test(fw) || !/huntChannel = c;/.test(fw)) flockFail.push('huntChannel must come from parkChannelLocked(), not rx_ctrl.channel');
+    if (!/if \(wifiHunt\) pauseBle\(true\);\s*else if \(getBleScanOn\(\)\) pauseBle\(false\);/.test(fw) || !/if \(!huntPausedBle && getBleScanOn\(\)\) pauseBle\(false\);/.test(fw)) flockFail.push('a Wi-Fi hunt must pause the BLE scan, and neither it nor a ring may resume a scan the operator turned off');
+}
+
 // BLE Remote ID is UUID 0xFFFA, app code 0x0D, a message counter, then the
 // message. Decoding from offset+5 (the counter) shifted every field a byte.
 if (!/payload\[offset \+ 4\] == 0x0D\)[\s\S]{0,80}&payload\[offset \+ 6\]/.test(fw))
@@ -599,7 +620,7 @@ console.log('[signalsweep self-test] Flock wildcard-probe signature intact: ok')
 // The 4 Hz hunt frame must reach a cable host too, not only BLE: over USB the
 // meter otherwise updates at the 1 Hz push rate.
 if (!/"hunt_rssi\\":%d\}"[\s\S]{0,400}?sendBleSerial\(buf\);[\s\S]{0,300}?sendUsbLine\(buf\)/.test(fw)) { console.log('FAIL: hunt frame is not mirrored to USB'); process.exit(1); }
-if (!/obj\["ch"\]\s*=\s*t\.wifiCh/.test(fw)) { console.log('FAIL: firmware does not emit "ch" (band badges)'); process.exit(1); }
+if (!/obj\["ch"\]\s*=\s*parkChannelLocked\(t\)/.test(fw)) { console.log('FAIL: firmware does not emit "ch" (band badges)'); process.exit(1); }
 // Band badges (Task 2): the app must ingest the channel it was just given.
 if (!/\bch:\s*t\.ch\b/.test(appSrc)) { console.log('FAIL: app.js does not ingest "ch"'); process.exit(1); }
 // Band badges (finding 1): the channel must come from the AP's own DS
@@ -614,12 +635,13 @@ if (!/id == 3 && elen == 1[\s\S]{0,80}dsCh\s*=/.test(fw)) { console.log('FAIL: f
 const usbFail = [];
 if (/const \{ granted \} = await window\.UsbSerial\.requestPermission/.test(appSrc)) usbFail.push("trusts requestPermission's granted flag again");
 if (!/UsbSerial\.hasPermission\(/.test(appSrc)) usbFail.push('connect no longer re-checks hasPermission');
-if (!/addListener\('error'[\s\S]{0,400}?onDeviceDisconnected\(\)/.test(appSrc)) usbFail.push('USB stream error no longer disconnects');
+if (!/function onDeviceDisconnected\(why\) \{\s*noteDisconnect\(why\);\s*endLogSessionOnDrop\(\);/.test(appSrc)) usbFail.push('a dropped link no longer ends the recording');
+if (!/addListener\('error'[\s\S]{0,400}?onDeviceDisconnected\(/.test(appSrc)) usbFail.push('USB stream error no longer disconnects');
 if (!/sendCommand\(\{ raw: 'CMD:CAP:START:' \+ capReqSecs \+ \(capToSd \? ':SD' : ''\) \}\);\s*capArmAck\(false\)/.test(appSrc)) usbFail.push('capture start watchdog not armed');
 if (!/function handleCapStat\(cap\) \{\s*(\/\/[^\n]*\n\s*)*if \(!capturing\) return;\s*clearTimeout\(capAckTimer\)/.test(appSrc)) usbFail.push('cap frames no longer disarm the watchdog');
 // A board that reboots mid-capture goes silent; the app froze on its timer until force-quit.
 if (!/if \(!cap\.done\) capAckTimer = setTimeout\([\s\S]{0,300}?capAbort\([\s\S]{0,300}?CAP_STALL_MS\)/.test(appSrc)) usbFail.push('capture stall watchdog gone (frozen timer on a board reboot)');
-if (!/function onDeviceDisconnected\(\)[\s\S]{0,1200}?if \(capturing\) capAbort\(/.test(appSrc)) usbFail.push('disconnect no longer ends a running capture');
+if (!/function onDeviceDisconnected\(why\)[\s\S]{0,1200}?if \(capturing\) capAbort\(/.test(appSrc)) usbFail.push('disconnect no longer ends a running capture');
 // Back used to exitApp(): the page died, the BLE link and USB port did not, and
 // the reopened app could not re-adopt them (reconcile queried before initialize).
 if (/addListener\('backButton'[^\n]*exitApp/.test(appSrc)) usbFail.push('back button finishes the Activity again (exitApp)');
@@ -1233,6 +1255,29 @@ console.log('[signalsweep self-test] attack-gear rules gated by the Attack toggl
         .test(readFileSync(new URL(f, import.meta.url), 'utf8')));
     if (hits.length) { console.log('FAIL: third-party font host referenced in', hits); process.exit(1); }
     console.log('[signalsweep self-test] no third-party font hosts: ok');
+}
+
+// No PIN (2026-12-02): pins, finds, photos and labels live in app-private
+// storage behind the phone's lock. Guard the three ways that could quietly
+// regress: backup on (location data in a cloud backup), a photo written to
+// shared Documents, or PIN-gate code/copy creeping back.
+{
+    const bad = [];
+    const manifest = readFileSync(new URL('./android/app/src/main/AndroidManifest.xml', import.meta.url), 'utf8');
+    if (!/android:allowBackup="false"/.test(manifest)) bad.push('allowBackup must be false');
+    // API 31+: allowBackup=false does not stop device-to-device transfer.
+    if (!/android:dataExtractionRules="@xml\/data_extraction_rules"/.test(manifest)) bad.push('dataExtractionRules missing');
+    const rules = readFileSync(new URL('./android/app/src/main/res/xml/data_extraction_rules.xml', import.meta.url), 'utf8');
+    for (const sec of ['cloud-backup', 'device-transfer']) {
+        const body = (rules.match(new RegExp('<' + sec + '>([\\s\\S]*?)</' + sec + '>')) || [])[1] || '';
+        for (const d of ['root', 'file']) if (!body.includes('domain="' + d + '" path="."')) bad.push(sec + ' must exclude ' + d);
+    }
+    for (const w of ['pinKey', 'openPinGate(', 'ensurePinUnlocked', 'encryptBytes'])
+        if (appSrc.includes(w)) bad.push('app.js still has ' + w);
+    if (/photoName[\s\S]{0,160}CapDirectory\.Documents/.test(appSrc)) bad.push('photo written to shared Documents');
+    if (/encrypted behind your PIN|encrypted database/.test(htmlSrc)) bad.push('stale PIN copy in index.html');
+    if (bad.length) { console.log('FAIL: no-PIN store:', bad); process.exit(1); }
+    console.log('[signalsweep self-test] no-PIN store guards: ok');
 }
 
 const results = await global.__signalsweepSelfTest();

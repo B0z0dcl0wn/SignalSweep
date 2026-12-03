@@ -145,6 +145,7 @@ void applyRandomMac() {
 // second every time you ring a tracker. Not persisted, like scan_all — a reboot
 // always comes back with both radios scanning.
 static bool bleScanOn  = true;
+bool getBleScanOn() { return bleScanOn; }
 static bool wifiScanOn = true;
 
 // CMD:SIGS is answered from bleSerialTick(), not from the router — see the
@@ -900,6 +901,12 @@ void processIncomingCommand(const String& rawCommand) {
         // gated by CONF_ALERT_MIN either way.
         if (doc["scan_all"].is<bool>()) {
             setScanAll(doc["scan_all"].as<bool>());
+        }
+
+        // 3c''. Channel lock: {"chan":N} parks the Wi-Fi hopper, 0 sweeps
+        // again. Transient; the push echoes "lock", so no config reply needed.
+        if (doc["chan"].is<int>()) {
+            setLockChannel(doc["chan"].as<int>());
         }
 
         // 3c'. Attack-gear detection: {"attack":bool}. Off by default; gates the

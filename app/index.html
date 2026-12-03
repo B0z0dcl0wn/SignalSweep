@@ -188,7 +188,7 @@
             pointer-events: auto;
         }
 
-        /* The PIN gate is summoned from on top of another modal (the capture
+        /* The convert sheet (#pin-gate-modal) was once a PIN gate summoned from on top of another modal (the capture
            screen's "Log this camera", the Pins sheet's "Evidence bundle"), and
            all overlays share a z-index, so DOM order would leave the gate hidden
            behind them -- a keypad over an invisible prompt. Keep it on top. */
@@ -474,6 +474,13 @@
         <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></symbol>
         <symbol id="i-clipboard" viewBox="0 0 24 24"><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/></symbol>
         <symbol id="i-target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/></symbol>
+        <symbol id="i-plug" viewBox="0 0 24 24"><path d="M9 2v6"/><path d="M15 2v6"/><path d="M6 8h12v4a6 6 0 0 1-12 0z"/><path d="M12 18v4"/></symbol>
+        <symbol id="i-speaker" viewBox="0 0 24 24"><rect x="5" y="2" width="14" height="20" rx="2"/><circle cx="12" cy="14" r="4"/><path d="M12 6h.01"/></symbol>
+        <symbol id="i-tv" viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="13" rx="2"/><path d="M8 22h8"/><path d="M12 18v4"/></symbol>
+        <symbol id="i-thermostat" viewBox="0 0 24 24"><path d="M14 14.8V4a2 2 0 0 0-4 0v10.8a4 4 0 1 0 4 0z"/><path d="M12 10v7"/></symbol>
+        <symbol id="i-doorbell" viewBox="0 0 24 24"><rect x="7" y="2" width="10" height="20" rx="5"/><circle cx="12" cy="14" r="2.5"/><path d="M12 6h.01"/></symbol>
+        <symbol id="i-lock" viewBox="0 0 24 24"><rect x="4" y="11" width="16" height="11" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></symbol>
+        <symbol id="i-printer" viewBox="0 0 24 24"><path d="M6 9V2h12v7"/><rect x="2" y="9" width="20" height="9" rx="2"/><path d="M6 14h12v8H6z"/></symbol>
         <symbol id="i-tag" viewBox="0 0 24 24"><path d="M20.6 13.4l-7.2 7.2a2 2 0 0 1-2.8 0L2 12V2h10l8.6 8.6a2 2 0 0 1 0 2.8z"/><circle cx="7" cy="7" r="1"/></symbol>
         <symbol id="i-file" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M8 13h8"/><path d="M8 17h8"/></symbol>
         <symbol id="i-palette" viewBox="0 0 24 24"><path d="M12 22a10 10 0 1 1 10-10c0 3-2 4-4 4h-2a2 2 0 0 0-1.5 3.3A1.6 1.6 0 0 1 12 22z"/><circle cx="7.5" cy="10.5" r="1"/><circle cx="12" cy="7" r="1"/><circle cx="16.5" cy="10.5" r="1"/></symbol>
@@ -864,6 +871,7 @@
         .fox-unit { font-family:var(--mono); font-size:0.9rem; color:var(--ss-dim); }
         .fox-trend { margin-left:auto; font-size:0.85rem; font-weight:700; }
         .fox-trace { width:100%; height:56px; display:block; margin:0.5rem 0 0.7rem; }
+        .fox-note { font-size:0.78rem; color:var(--ss-dim); margin:-0.3rem 0 0.7rem; line-height:1.35; }
         .fox-actions { display:flex; gap:8px; }
         .fox-actions .scope-act { flex:1; text-align:center; padding:0.55rem; }
 
@@ -887,6 +895,12 @@
            you can hit while walking. 44 px is the smallest that reliably is. */
         .scope-actions { flex-basis:100%; display:flex; gap:8px; margin-top:0.6rem; }
         .scope-actions .scope-act { flex:1; text-align:center; }
+        .lock-bar { display:block; width:100%; margin:0.4rem 0; padding:0.6rem; min-height:44px;
+            border:1px solid var(--ss-cyan); border-radius:6px; cursor:pointer; font-weight:700;
+            font-size:0.82rem; color:var(--ss-cyan); background:color-mix(in srgb, var(--ss-cyan) 12%, transparent); }
+        .lock-bar[hidden] { display:none; }
+        .scope-act.net-head { width:100%; justify-content:flex-start; margin:0.5rem 0 0.3rem; gap:0.5rem; }
+        .net-sub { color:var(--ss-text-muted); font-weight:400; }
         .scope-act { padding:0.6rem 0.9rem; min-height:44px; border-radius:6px; cursor:pointer;
             font-size:0.82rem; display:inline-flex; align-items:center; justify-content:center;
             font-weight:700; border:1px solid var(--ss-line);
@@ -922,6 +936,9 @@
         .scope-row.hunted { outline:1px solid var(--ss-cat-tracker);
             background:rgba(255,58,200,0.07); opacity:1; }
         .scope-row.ignored:not(.hunted) { opacity:.55; }
+        /* Your device label: filled cyan so it reads at a glance in a long list. */
+        .label-tag { white-space:nowrap; font-family:inherit; font-size:0.8rem; font-weight:700;
+            color:var(--ss-bg); background:var(--accent-cyan); border-radius:4px; padding:1px 6px; margin-right:4px; }
         .unmatched-tag { white-space:nowrap; font-size:0.65rem; font-weight:600; color:var(--ss-dim);
             border:1px dashed var(--ss-line); border-radius:4px; padding:1px 5px; margin-left:6px; }
 
@@ -1035,6 +1052,11 @@
             <button class="radio-tab" role="tab" aria-selected="false" data-radio="client" hidden><svg class="ico" aria-hidden="true"><use href="#i-phone"/></svg> Client</button>
         </div>
 
+        <!-- Channel lock banner. A locked board is deaf to every other
+             channel, so it must never look like a normal sweep. Painted only
+             from the push's "lock"; tapping it sends {"chan":0}. -->
+        <button class="lock-bar" id="lock-bar" hidden onclick="setChanLock(0)"></button>
+
         <!-- Recording. One bracketed act, not two settings you hope are both
              on: Start turns the board's alert log on and arms the pin prompt,
              Stop reads the log back, writes the .txt and disarms it. The board
@@ -1058,7 +1080,10 @@
                 <span class="fox-trend" id="fox-trend"></span>
             </div>
             <canvas class="fox-trace" id="fox-trace"></canvas>
+            <!-- The board pauses its BLE scan for a Wi-Fi hunt (firmware 1 Hz task). -->
+            <div class="fox-note" id="fox-note" hidden>Bluetooth scanning is paused while you hunt a Wi-Fi device, so new Bluetooth devices won't show up until you stop. Your phone's connection isn't affected.</div>
             <div class="fox-actions">
+                <button class="scope-act" id="fox-label" hidden onclick="openLabel()">Label</button>
                 <button class="scope-act" id="fox-ring" hidden onclick="ringTarget(currentHuntMac())">Make it ring</button>
                 <button class="scope-act hunting" onclick="stopHunt()">Stop hunting</button>
             </div>
@@ -1073,7 +1098,7 @@
 
         <main id="tab-survey" class="tab">
             <div class="finder-topbar"><h2><svg class="ico" aria-hidden="true"><use href="#i-antenna"/></svg> Site Survey</h2></div>
-            <p class="set-note">Stand next to a suspect device, capture the raw air, and the app tells you its signature — then log it (photo + GPS) to your encrypted database and export it for DeFlock. Captures need the USB cable, or an SD card in the board.</p>
+            <p class="set-note">Stand next to a suspect device, capture the raw air, and the app tells you its signature — then log it (photo + GPS) to the app's private storage and export it for DeFlock. Captures need the USB cable, or an SD card in the board.</p>
 
             <section class="finder-card">
                 <h3 class="set-label">1 · Investigate an environment</h3>
@@ -1110,14 +1135,14 @@
                     <div id="cap-analysis" style="margin:10px 0;"></div>
                     <div id="cap-log-step">
                     <h3 class="set-label">2 · Log this device</h3>
-                    <p class="set-note">A photo drops the device into your encrypted database with the detected signature and this capture attached. GPS fills in on its own — a slow fix won't lose the photo. (Your camera app keeps its own copy of the shot.)</p>
+                    <p class="set-note">A photo saves the device in the app's private storage with the detected signature and this capture attached. GPS fills in on its own — a slow fix won't lose the photo. (Your camera app keeps its own copy of the shot.)</p>
                     <p class="set-note">What are you photographing? Only a camera you're sure of goes on the map in the export.</p>
                     <div style="display:flex;flex-direction:column;gap:8px;">
                         <button class="ctrl-btn on" onclick="logDevice('ALPR / Camera')"><svg class="ico" aria-hidden="true"><use href="#i-camera"/></svg> Flock / ALPR camera</button>
                         <button class="ctrl-btn" onclick="logDevice('Surveillance Camera')"><svg class="ico" aria-hidden="true"><use href="#i-camera"/></svg> Other camera</button>
                         <button class="ctrl-btn" onclick="logDevice('Unconfirmed')"><svg class="ico" aria-hidden="true"><use href="#i-camera"/></svg> Not sure</button>
                     </div>
-                    <details style="margin-top:10px;"><summary class="set-note" style="cursor:pointer;">Pull the raw capture to a PC</summary><p class="set-note" style="font-family:monospace;font-size:0.8rem;word-break:break-all;" id="cap-path"></p></details>
+                    <details id="cap-pull" style="margin-top:10px;"><summary class="set-note" style="cursor:pointer;">Pull the raw capture to a PC</summary><p class="set-note" style="font-family:monospace;font-size:0.8rem;word-break:break-all;" id="cap-path"></p></details>
                     </div>
                     <button class="ctrl-btn" style="width:100%;margin-top:10px;" onclick="closeCapture()">Done — new capture</button>
                 </div>
@@ -1125,22 +1150,21 @@
 
             <section class="finder-card">
                 <h3 class="set-label">Survey log (<span id="finds-count">0</span>)</h3>
-                <p class="set-note">Every survey on this phone, newest first. Tap one to analyze it again or log a photo against it. Photos and locations are encrypted behind your PIN.</p>
+                <p class="set-note">Every survey on this phone, newest first. Tap one to analyze it again or log a photo against it. Photos and locations stay in the app's private storage, protected by your phone's lock screen.</p>
                 <div id="finds-list" style="margin:0.6rem 0;"></div>
                 <button class="ctrl-btn on" style="width:100%;" onclick="exportEvidenceBundle()"><svg class="ico" aria-hidden="true"><use href="#i-package"/></svg> Export evidence bundle</button>
-                <p class="set-note">Export decrypts everything to <code>Documents/signalsweep-evidence-&lt;date&gt;/</code> — photos, <code>cameras.csv</code>, <code>cameras.osm</code> and the raw captures. Grab it with the Files app, a USB file transfer, or <code>adb pull /sdcard/Documents/</code>. That folder is plaintext: delete it once it's off the phone.</p>
+                <p class="set-note">Export copies everything to <code>Documents/signalsweep-evidence-&lt;date&gt;/</code> — photos, <code>cameras.csv</code>, <code>cameras.osm</code> and the raw captures. Grab it with the Files app, a USB file transfer, or <code>adb pull /sdcard/Documents/</code>. That folder is plaintext: delete it once it's off the phone.</p>
             </section>
 
-            <!-- Saved pins. Same encrypted store as the finds above, same PIN,
+            <!-- Saved pins. Same store as the finds above,
                  same reason to exist: a geolocated record of surveillance
                  hardware you chose to mark. The only difference is that one
                  came from driving past and the other from standing at the pole
                  with a camera, which is not a reason to keep them in two tabs
-                 with two exports. Opening this tab never prompts for the PIN --
-                 only "Unlock to view" does. -->
+                 with two exports. -->
             <section class="finder-card">
                 <h3 class="set-label">Saved pins</h3>
-                <p class="set-note">Places you confirmed, one GPS fix each, encrypted behind your PIN. Turn the prompt on with <strong>Record</strong> on the Sweep screen, or in Settings.</p>
+                <p class="set-note">Places you confirmed, one GPS fix each, kept only in the app's private storage, protected by your phone's lock screen. Turn the prompt on with <strong>Record</strong> on the Sweep screen, or in Settings.</p>
                 <div id="pins-body" style="margin:0.6rem 0;"></div>
                 <div class="btn-row">
                     <button class="ctrl-btn" onclick="exportPinsFile()">Export JSON</button>
@@ -1150,7 +1174,7 @@
 
             <section class="finder-card">
                 <h3 class="set-label">Erase</h3>
-                <p class="set-note">One store, one key: this deletes every pin, every logged find and its photos. It cannot be undone, and a forgotten PIN is the same thing &mdash; by design.</p>
+                <p class="set-note">This deletes every pin, logged find, photo and device label. It cannot be undone.</p>
                 <button class="ctrl-btn" style="width:100%;border-color:var(--accent-red);color:var(--accent-red)" onclick="wipePinsConfirm()">Wipe everything saved</button>
             </section>
         </main>
@@ -1201,7 +1225,8 @@
                     <span class="set-idx-t">Signatures<em>The rules the board matches against</em></span>
                     <span class="set-idx-c">&rsaquo;</span>
                 </button>
-                    <p class="set-note set-opsec">This app keeps no history of what it detected or where you went. The only thing stored is location pins you explicitly confirm, encrypted behind your PIN. Manage them under <strong>Survey</strong>.</p>
+                    <p class="set-note set-opsec">This app keeps no history of what it detected or where you went. The only thing stored is location pins you explicitly confirm and the device labels you set, kept only in the app's private storage and protected by your phone's lock screen. Manage pins under <strong>Survey</strong>.</p>
+                    <p class="set-note set-ver">SignalSweep %VITE_APP_VERSION%</p>
                 </nav>
 
                 <section class="set-page" id="setp-alerts" data-title="Alerts" hidden>
@@ -1329,8 +1354,7 @@
                     <div class="btn-row" id="pin-mute-list"></div>
                 </div>
                 <p class="set-note" style="margin:0.5rem 0 0.75rem;">
-                    Each matched device asks before saving one GPS fix. Detecting
-                    never needs the PIN.
+                    Each matched device asks before saving one GPS fix.
                     Stopping a recording turns this back off unless you set it here.
                 </p>
                 <div class="btn-row">
@@ -1520,19 +1544,45 @@
                      say what you already decided here. -->
                 <button class="consent-mute" id="consent-mute" onclick="consentMuteCat()">No</button>
             </div>
-            <p style="font-size:0.75rem;color:var(--text-muted);text-align:center;margin-top:0.5rem;">Only this device's location is saved, encrypted behind your PIN.</p>
+            <p style="font-size:0.75rem;color:var(--text-muted);text-align:center;margin-top:0.5rem;">Only this device's location is saved, in the app's private storage.</p>
         </div>
     </div>
 
-    <!-- PIN Gate Modal -->
+    <!-- Device label: a name + icon for a device you hunted down. A
+         .modal-overlay, so Back/Escape/backdrop close it for free. -->
+    <div class="modal-overlay" id="label-modal">
+        <div class="modal-card">
+            <button class="modal-close-btn" onclick="closeLabel()">&times;</button>
+            <div class="modal-header"><h2>Label this device</h2></div>
+            <input class="pin-input" id="label-name" style="letter-spacing:normal" type="text" maxlength="32" autocomplete="off" placeholder="Kitchen plug" onkeydown="if(event.key==='Enter')saveLabel()">
+            <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin:0.75rem 0">
+                <button class="ctrl-btn" style="min-width:0;padding:0.45rem 0.2rem" data-label-icon="bulb" aria-label="Light"><svg class="ico" aria-hidden="true"><use href="#i-bulb"/></svg><span style="display:block;font-size:0.7rem">Light</span></button>
+                <button class="ctrl-btn" style="min-width:0;padding:0.45rem 0.2rem" data-label-icon="camera" aria-label="Camera"><svg class="ico" aria-hidden="true"><use href="#i-camera"/></svg><span style="display:block;font-size:0.7rem">Camera</span></button>
+                <button class="ctrl-btn" style="min-width:0;padding:0.45rem 0.2rem" data-label-icon="plug" aria-label="Plug"><svg class="ico" aria-hidden="true"><use href="#i-plug"/></svg><span style="display:block;font-size:0.7rem">Plug</span></button>
+                <button class="ctrl-btn" style="min-width:0;padding:0.45rem 0.2rem" data-label-icon="speaker" aria-label="Speaker"><svg class="ico" aria-hidden="true"><use href="#i-speaker"/></svg><span style="display:block;font-size:0.7rem">Speaker</span></button>
+                <button class="ctrl-btn" style="min-width:0;padding:0.45rem 0.2rem" data-label-icon="tv" aria-label="TV"><svg class="ico" aria-hidden="true"><use href="#i-tv"/></svg><span style="display:block;font-size:0.7rem">TV</span></button>
+                <button class="ctrl-btn" style="min-width:0;padding:0.45rem 0.2rem" data-label-icon="thermostat" aria-label="Thermostat"><svg class="ico" aria-hidden="true"><use href="#i-thermostat"/></svg><span style="display:block;font-size:0.7rem">Thermostat</span></button>
+                <button class="ctrl-btn" style="min-width:0;padding:0.45rem 0.2rem" data-label-icon="doorbell" aria-label="Doorbell"><svg class="ico" aria-hidden="true"><use href="#i-doorbell"/></svg><span style="display:block;font-size:0.7rem">Doorbell</span></button>
+                <button class="ctrl-btn" style="min-width:0;padding:0.45rem 0.2rem" data-label-icon="lock" aria-label="Lock"><svg class="ico" aria-hidden="true"><use href="#i-lock"/></svg><span style="display:block;font-size:0.7rem">Lock</span></button>
+                <button class="ctrl-btn" style="min-width:0;padding:0.45rem 0.2rem" data-label-icon="router" aria-label="Router"><svg class="ico" aria-hidden="true"><use href="#i-antenna"/></svg><span style="display:block;font-size:0.7rem">Router</span></button>
+                <button class="ctrl-btn" style="min-width:0;padding:0.45rem 0.2rem" data-label-icon="printer" aria-label="Printer"><svg class="ico" aria-hidden="true"><use href="#i-printer"/></svg><span style="display:block;font-size:0.7rem">Printer</span></button>
+                <button class="ctrl-btn" style="min-width:0;padding:0.45rem 0.2rem" data-label-icon="phone" aria-label="Phone"><svg class="ico" aria-hidden="true"><use href="#i-phone"/></svg><span style="display:block;font-size:0.7rem">Phone</span></button>
+                <button class="ctrl-btn" style="min-width:0;padding:0.45rem 0.2rem" data-label-icon="other" aria-label="Other"><svg class="ico" aria-hidden="true"><use href="#i-tag"/></svg><span style="display:block;font-size:0.7rem">Other</span></button>
+            </div>
+            <div class="modal-actions"><button class="ctrl-btn on" onclick="saveLabel()">Save</button>
+                <button class="ctrl-btn" id="label-remove" onclick="removeLabel()">Remove label</button></div>
+            <p class="set-note">Saved only on this phone. A label follows this address; a device that changes its address won't keep it.</p>
+        </div>
+    </div>
+
+    <!-- Old PIN store: one-time convert -->
     <div class="modal-overlay" id="pin-gate-modal">
         <div class="modal-card">
             <button class="modal-close-btn" onclick="closePinGate()">&times;</button>
-            <div class="modal-header"><h2 id="pin-gate-title">Enter PIN</h2></div>
+            <div class="modal-header"><h2 id="pin-gate-title">Your old pins are locked</h2></div><p class="set-note">Enter the PIN you used before. After this, pins live in the app's private storage, protected by your phone's lock screen, and no PIN is needed again.</p>
             <input class="pin-input" id="pin-input" type="password" inputmode="numeric" autocomplete="off" placeholder="••••" onkeydown="if(event.key==='Enter')submitPin()">
             <div id="pin-error" style="color:var(--accent-red);font-size:0.8rem;text-align:center;min-height:1em;"></div>
-            <div class="modal-actions"><button class="ctrl-btn on" id="pin-gate-submit" onclick="submitPin()">Unlock</button></div>
-            <p style="font-size:0.75rem;color:var(--text-muted);text-align:center;margin-top:0.5rem;">Detecting and beeping never needs a PIN. This only protects your recorded pins. Forget it and the pins are unrecoverable — by design.</p>
+            <div class="modal-actions"><button class="ctrl-btn on" id="pin-gate-submit" onclick="submitPin()">Convert</button> <button class="ctrl-btn" onclick="discardLegacyStore()">Forgot it &mdash; delete them</button></div>
         </div>
     </div>
 

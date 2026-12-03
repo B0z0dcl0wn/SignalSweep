@@ -125,6 +125,7 @@ static uint32_t noteStartTime = 0;
 static bool jinglePlaying = false;
 
 static bool geigerLocked = false;
+static volatile bool huntArmed = false;   // single-word flag, no mutex (buzzerEnabled rule)
 static int geigerRssi = -90;
 static bool geigerTriggerImmediate = false;
 static uint32_t lastGeigerClickTime = 0;
@@ -554,6 +555,15 @@ static void HardwareManagerTask(void *pvParameters) {
                 animCat = -1;
                 drawHuntMeter(geigerRssi);
                 drawn = true;
+            } else if (huntArmed) {
+                // Hunting, target not heard for HUNT_SILENCE_MS: one dim amber
+                // pixel sweeps the bar. The idle heartbeat here read as "the
+                // hunt stopped" in the field (2026-12-01).
+                animCat = -1;
+                uint32_t p = (now / 150) % (2 * NEOPIXEL_COUNT - 2);
+                int i = p < NEOPIXEL_COUNT ? p : 2 * NEOPIXEL_COUNT - 2 - p;
+                strip.setPixelColor(i, strip.Color(90, 45, 0));
+                drawn = true;
             } else {
                 animCat = -1;
                 switch (currentHwMode) {
@@ -788,6 +798,8 @@ void updateGeigerRssi(int rssi) {
         xSemaphoreGive(hwMutex);
     }
 }
+
+void setHuntArmed(bool armed) { huntArmed = armed; }
 
 void setGeigerTargetLock(bool locked, int initialRssi) {
     if (hwMutex != NULL && xSemaphoreTake(hwMutex, pdMS_TO_TICKS(50)) == pdTRUE) {

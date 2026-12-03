@@ -69,6 +69,10 @@ void applyRandomMac();
 /** @brief True while the device is not advertising itself. */
 bool getRxOnly();
 
+// The operator's BLE scan switch (CMD:BLE_SCAN), not whether a hunt or ring
+// has paused it.
+bool getBleScanOn();
+
 /**
  * @brief Re-advertise for two minutes so a phone can get back in, then go
  * quiet again if nobody connected. Called from the short-BOOT-press branch in
