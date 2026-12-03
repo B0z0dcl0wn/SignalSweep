@@ -376,13 +376,15 @@
             // the next push, and the map needs its size recomputed after being
             // display:none (Leaflet measures a hidden container as 0x0).
             if (name === 'survey') {
+                renderFinds();
+                renderPins();
+            } else if (name === 'capture') {
                 if (!capturing) capStat = { wifi: 0, ble: 0, drops: 0, remain: capReqSecs };
                 // Card state is read on open: a card pulled or filled since
                 // connect would otherwise show stale. The reply repaints.
                 if (connectionType && !capturing) sendCommand({ raw: 'CMD:CFG' });
                 paintCapture();
                 renderFinds();
-                renderPins();
             } else if (name === 'sweep' && viewMode === 'map' && map) {
                 setTimeout(() => { try { map.invalidateSize(); } catch (e) {} }, 0);
             }
@@ -3174,7 +3176,7 @@
         // ---- The Survey tab (investigation workflow) ----
         // openFinder/closeFinder keep their names: they are what the capture
         // flow and the onclicks already call, and they now just move tabs.
-        function openFinder() { showTab('survey'); }
+        function openFinder() { showTab('capture'); }
         function closeFinder() { showTab('sweep'); }
         // Every capture on the phone is a survey. The list reads the .sscap files
         // themselves, so viewing needs no PIN and keeps no second history.
@@ -3193,39 +3195,30 @@
             const m = name.match(/(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})/);
             return m ? new Date(+m[1], m[2] - 1, +m[3], +m[4], +m[5], +m[6]).toLocaleString() : name;
         }
+        // Two lists from one store: past captures (with how many photos were
+        // logged against each) on the Capture tab, every logged find on Survey.
         async function renderFinds() {
+            const capsEl = document.getElementById('caps-list');
             const el = document.getElementById('finds-list');
-            const cnt = document.getElementById('finds-count');
-            if (!el) return;
             const surveys = await listSurveys();
-            if (cnt) cnt.textContent = surveys.length;
+            const setCount = (id, n) => { const c = document.getElementById(id); if (c) c.textContent = n; };
+            setCount('caps-count', surveys.length);
+            setCount('finds-count', findsCache.length);
             const byCap = {};
-            findsCache.forEach((f, i) => { (byCap[f.capture] = byCap[f.capture] || []).push(i); });
-            const photoLine = i => {
-                const f = findsCache[i];
-                const loc = f.lat != null ? f.lat.toFixed(5) + ', ' + f.lng.toFixed(5) + ' · ±' + Math.round(f.acc) + 'm' : ico('alert') + ' no location yet';
-                return '<div class="scope-sub">' + ico('camera') + ' ' + loc + ' · <a href="#" onclick="event.stopPropagation();deleteFind(' + i + ');return false">remove</a></div>';
-            };
-            let html = legacyStoreExists() ? LEGACY_NOTE : '';
-            html += surveys.map(s => {
-                const mine = byCap[s.name] || [];
-                return '<div class="scope-row" style="border-left:4px solid var(--accent-cyan)">' +
+            findsCache.forEach(f => { byCap[f.capture] = (byCap[f.capture] || 0) + 1; });
+            if (capsEl) capsEl.innerHTML = surveys.length ? surveys.map(s =>
+                '<div class="scope-row" style="border-left:4px solid var(--accent-cyan)">' +
                     '<div class="scope-main" data-survey="' + esc(s.name) + '" style="cursor:pointer">' +
-                        '<div class="scope-title">' + ico('antenna') + ' ' + esc(surveyWhen(s.name)) + (mine.length ? ' · ' + ico('camera') + ' ' + mine.length : '') + '</div>' +
+                        '<div class="scope-title">' + ico('antenna') + ' ' + esc(surveyWhen(s.name)) + (byCap[s.name] ? ' · ' + ico('camera') + ' ' + byCap[s.name] : '') + '</div>' +
                         '<div class="scope-sub">' + (s.size ? Math.round(s.size / 1024) + ' KB · ' : '') + 'tap to analyze</div>' +
-                        mine.map(photoLine).join('') +
                     '</div>' +
-                    '<button class="scope-del" data-del-survey="' + esc(s.name) + '" aria-label="Delete survey">✕</button>' +
-                '</div>';
-            }).join('');
-            // Logged photos whose capture is gone (deleted, or logged without one).
-            const orphans = findsCache.map((f, i) => i).filter(i => !surveys.some(s => s.name === findsCache[i].capture));
-            if (!surveys.length && !orphans.length) {
-                el.innerHTML = html + '<div class="scope-empty">No surveys yet. Capture an environment above.</div>';
-                return;
-            }
-            el.innerHTML = html + orphans.map(i => findsCache[i]).map((f, k) => {
-                const i = orphans[k];
+                    '<button class="scope-del" data-del-survey="' + esc(s.name) + '" aria-label="Delete capture">✕</button>' +
+                '</div>').join('')
+                : '<div class="scope-empty">No captures yet. Start one above.</div>';
+            if (!el) return;
+            const html = legacyStoreExists() ? LEGACY_NOTE : '';
+            if (!findsCache.length) { el.innerHTML = html + '<div class="scope-empty">No finds yet. Log a device from the Capture tab.</div>'; return; }
+            el.innerHTML = html + findsCache.map((f, i) => {
                 const cat = categoryOf(f.category);
                 const loc = (f.lat != null)
                     ? (f.lat.toFixed(5) + ', ' + f.lng.toFixed(5) + ' · ±' + Math.round(f.acc) + 'm')
@@ -3240,7 +3233,7 @@
                     '</div>' +
                     '<button class="scope-del" onclick="deleteFind(' + i + ')">✕</button>' +
                 '</div>';
-            }).join('');
+            }).reverse().join('');
         }
         // Reopen a saved survey: analyze it again and show the finished-capture
         // panel, so Log this device attaches the photo to THIS capture.
@@ -4134,7 +4127,7 @@
             const el = document.getElementById('sd-status');
             if (typeof state !== 'number') { sdState = null; if (el) el.textContent = 'Card not reported by this firmware'; return; }
             sdState = state; sdFree = typeof free === 'number' ? free : null;
-            if (currentTab === 'survey' && !capturing) paintCapture();
+            if (currentTab === 'capture' && !capturing) paintCapture();
             if (!el) return;
             const gb = sdFree !== null ? (sdFree / 1024).toFixed(1) + ' GB free' : '';
             // A card pushed in while the board is powered often does not answer
@@ -4297,7 +4290,7 @@
                 });
             } catch (e) { showToast('Could not save ' + out, '✕'); return; }
             showToast('Saved ' + out, '✓');
-            if (sdKind(name) === 'Capture') renderFinds();   // appears in the Survey list
+            if (sdKind(name) === 'Capture') renderFinds();   // appears in the Captures list
         }
 
         function saveIdentity() {

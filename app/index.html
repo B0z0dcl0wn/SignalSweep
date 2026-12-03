@@ -205,7 +205,7 @@
             /* The bar spans the window so it is always thumb-reachable, but its
                three targets line up with the content column rather than being
                flung to the corners of a desktop monitor. */
-            display: grid; grid-template-columns: repeat(3, 1fr);
+            display: grid; grid-template-columns: repeat(4, 1fr);
             max-width: 1100px; margin: 0 auto;
             background: rgba(9, 13, 22, 0.97);
             backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
@@ -1124,12 +1124,12 @@
         <div class="targets-list" id="targets-list"></div>
         </main>
 
-        <main id="tab-survey" class="tab">
-            <div class="finder-topbar"><h2><svg class="ico" aria-hidden="true"><use href="#i-antenna"/></svg> Site Survey</h2></div>
-            <p class="set-note">Stand next to a suspect device, capture the raw air, and the app tells you its signature — then log it (photo + GPS) to the app's private storage and export it for DeFlock. Captures need the USB cable, or an SD card in the board.</p>
+        <main id="tab-capture" class="tab">
+            <div class="finder-topbar"><h2><svg class="ico" aria-hidden="true"><use href="#i-antenna"/></svg> Capture</h2></div>
+            <p class="set-note">Stand next to a suspect device and record the raw air. The app reads its signature, and you can log it with a photo to Survey. Captures need the USB cable, or an SD card in the board.</p>
 
             <section class="finder-card">
-                <h3 class="set-label">1 · Investigate an environment</h3>
+                <h3 class="set-label">New capture</h3>
 
                 <div id="cap-idle">
                     <p class="set-note">Logs every WiFi frame and BLE advert on all channels. Longer is better — one full sweep takes a few minutes, so give it time to catch a rare transmitter. The detector's beeper is paused while capturing.</p>
@@ -1168,7 +1168,7 @@
                     <p class="set-note" id="cap-summary"></p>
                     <div id="cap-analysis" style="margin:10px 0;"></div>
                     <div id="cap-log-step">
-                    <h3 class="set-label">2 · Log this device</h3>
+                    <h3 class="set-label">Log this device</h3>
                     <p class="set-note">A photo saves the device in the app's private storage with the detected signature and this capture attached. GPS fills in on its own — a slow fix won't lose the photo. (Your camera app keeps its own copy of the shot.)</p>
                     <p class="set-note">What are you photographing? Only a camera you're sure of goes on the map in the export.</p>
                     <div style="display:flex;flex-direction:column;gap:8px;">
@@ -1183,8 +1183,18 @@
             </section>
 
             <section class="finder-card">
-                <h3 class="set-label">Survey log (<span id="finds-count">0</span>)</h3>
-                <p class="set-note">Every survey on this phone, newest first. Tap one to analyze it again or log a photo against it. Photos and locations stay in the app's private storage, protected by your phone's lock screen.</p>
+                <h3 class="set-label">Captures (<span id="caps-count">0</span>)</h3>
+                <p class="set-note">Every capture on this phone, newest first. Tap one to analyze it again or log a photo against it.</p>
+                <div id="caps-list" style="margin:0.6rem 0;"></div>
+            </section>
+        </main>
+
+        <main id="tab-survey" class="tab">
+            <div class="finder-topbar"><h2><svg class="ico" aria-hidden="true"><use href="#i-antenna"/></svg> Site Survey</h2></div>
+            <p class="set-note">What you have confirmed: devices you photographed from Capture and places you pinned from Sweep. Kept in the app's private storage, protected by your phone's lock screen, and exported for DeFlock.</p>
+
+            <section class="finder-card">
+                <h3 class="set-label">Finds (<span id="finds-count">0</span>)</h3>
                 <div id="finds-list" style="margin:0.6rem 0;"></div>
                 <button class="ctrl-btn on" style="width:100%;" onclick="exportEvidenceBundle()"><svg class="ico" aria-hidden="true"><use href="#i-package"/></svg> Export evidence bundle</button>
                 <p class="set-note">Export copies everything to <code>Documents/signalsweep-evidence-&lt;date&gt;/</code> — photos, <code>cameras.csv</code>, <code>cameras.osm</code> and the raw captures. Grab it with the Files app, a USB file transfer, or <code>adb pull /sdcard/Documents/</code>. That folder is plaintext: delete it once it's off the phone.</p>
@@ -1664,9 +1674,10 @@
         </div>
     </div>
 
-    <!-- Navigation. The only way between the three screens, and the only exit
-         any of them needs: whatever you are looking at, the other two are one
-         thumb-tap away. Sweep is live and moving; Survey is standing still and
+    <!-- Navigation. The only way between the four screens, and the only exit
+         any of them needs: whatever you are looking at, the others are one
+         thumb-tap away. Capture got its own tab 2026-12-02 (user): a capture is
+         minutes standing still with a full-height live screen. Sweep is live and moving; Survey is standing still and
          saving; Settings is what you set before you go. -->
     <nav class="tabbar" id="tabbar" role="tablist">
         <button role="tab" data-tab="sweep" aria-selected="true">
@@ -1675,9 +1686,15 @@
             </svg>
             <span>Sweep</span>
         </button>
+        <button role="tab" data-tab="capture" aria-selected="false">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M3 12h4l3-8 4 16 3-8h4"/>
+            </svg>
+            <span>Capture</span>
+        </button>
         <button role="tab" data-tab="survey" aria-selected="false">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/>
+                <path d="M12 21s-7-6.1-7-11a7 7 0 0 1 14 0c0 4.9-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/>
             </svg>
             <span>Survey</span>
         </button>

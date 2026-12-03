@@ -1424,6 +1424,22 @@ if (typeof global.__capT === 'function' && typeof capT().liveCapReset === 'funct
     // capLockErr: a lock problem toasts, never ends the capture.
     if (!/cap\.lockerr/.test(fnSrc('handleCapStat'))) capFail.push('capLockErr: handleCapStat ignores lockerr');
 }
+// capTab (user, 2026-12-02): captures are their own bottom-bar tab. Four tabs:
+// Sweep · Capture · Survey · Settings. The live screen and the list of past
+// captures live on Capture; finds, pins, the evidence export and Erase stay on Survey.
+{
+    const tabSrc = id => { const m = htmlSrc.indexOf('<main id="tab-' + id + '"'); return m < 0 ? '' : htmlSrc.slice(m, htmlSrc.indexOf('</main>', m)); };
+    const capTab = tabSrc('capture'), survTab = tabSrc('survey');
+    const order = [...htmlSrc.matchAll(/data-tab="(\w+)"/g)].map(m => m[1]).join(',');
+    if (order !== 'sweep,capture,survey,settings') capFail.push('capTab: tab bar is ' + order);
+    for (const id of ['cap-idle', 'cap-running', 'cap-done', 'caps-list']) if (capTab.indexOf('id="' + id + '"') < 0) capFail.push('capTab: #' + id + ' not on Capture');
+    for (const id of ['finds-list', 'pins-body']) if (survTab.indexOf('id="' + id + '"') < 0) capFail.push('capTab: #' + id + ' not on Survey');
+    if (/id="cap-running"|id="caps-list"/.test(survTab)) capFail.push('capTab: capture UI still on Survey');
+    const fn = name => { const m = appSrc.indexOf('function ' + name + '('); return m < 0 ? '' : appSrc.slice(m, appSrc.indexOf('\n        }', m)); };
+    if (!/showTab\('capture'\)/.test(fn('openFinder'))) capFail.push('capTab: openFinder does not open the Capture tab');
+    if (!/showTab\('survey'\)/.test(appSrc.slice(appSrc.indexOf('function openPins'), appSrc.indexOf('function openPins') + 60))) capFail.push('capTab: pins left Survey');
+    if (!/caps-list/.test(fn('renderFinds'))) capFail.push('capTab: renderFinds does not fill the Capture list');
+}
 // Resume a card capture after the link drops (Task 6).
 if (typeof capT().capOnFrame !== 'function') capFail.push('capResume: capOnFrame not exposed');
 else {
