@@ -4,6 +4,22 @@ All notable changes to SignalSweep are recorded here.
 
 ## [Unreleased]
 
+### Added -- Label the devices you found
+
+Hunt a device down, then tap **Label** on the hunt panel: give it a name and one of twelve icons (light, camera, plug, speaker, TV, thermostat, doorbell, lock, router, printer, phone, other). The name becomes the row's title, in the network view and on the hunt panel. A label is a name, never a match: it changes no category, beep or pin.
+
+- **Stable addresses only.** A label follows one MAC, so it is offered only on a public address or a BLE random static one. A device that rotates its address would lose the label, or worse, hand it to a stranger's device.
+- Saved on this phone only, beside your pins.
+
+### Changed -- No more PIN: your phone's lock screen guards your pins
+
+The pin store sat behind a 4+ digit PIN. Once the encrypted blob was off the phone, one GPU tried every 6-digit PIN in under a minute, so the PIN only added a prompt. Android already encrypts app storage under your lock screen; that is the real guard.
+
+- **Pins, logged finds, photos and labels now live in the app's private storage.** Survey photos moved out of the shared Documents folder, where other apps and a USB file transfer could read them, into storage only SignalSweep can read. The evidence export still writes a plaintext folder to Documents when you ask for it.
+- **App backup is off**, so location pins never ride a cloud backup or a phone-to-phone transfer.
+- **An old PIN store converts once.** The Survey tab offers Convert: enter your old PIN, and everything (photos too) moves over and merges with anything saved since. A wrong PIN changes nothing. Forgot it: delete the old store.
+- **Wipe everything saved** now also deletes the photo files, which it used to leave behind.
+
 ### Added -- See the clients on every network, then hunt them down
 
 With the filter off the board now also hears Wi-Fi data frames, so devices that are connected to a network and never probe show up: a camera on its own VLAN still sends a keepalive. Field verdict from the first test: "feels like kismet or airodump, on a phone".
