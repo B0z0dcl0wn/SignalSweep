@@ -32,6 +32,13 @@
 #ifndef FOLLOW_GAP_MS
 #define FOLLOW_GAP_MS      120000UL   // a longer silence starts over
 #endif
+// Standing still restarts the clock: FOLLOW_STILL_MINS minutes in a row each
+// gaining fewer than FOLLOW_STILL_APS new APs. Without it a stranger's tag
+// parked beside you (a garage queue after an event) had its 15 min before you
+// moved, and tripped after one minute on the same road. Three minutes, so a red
+// light does not reset a real follower (drive minutes dip to 2-7).
+#define FOLLOW_STILL_APS   2
+#define FOLLOW_STILL_MINS  3
 
 static_assert((FOLLOW_ODO_SLOTS & (FOLLOW_ODO_SLOTS - 1)) == 0, "slots must be a power of two");
 
@@ -93,7 +100,9 @@ static inline void odoNote(ApOdometer& o, const uint8_t* bssid, uint32_t now) {
 
 // Per separated tracker. Zero-initialise.
 struct FollowTrack {
-    uint32_t firstMs, lastMs, odoAtFirst;
+    uint32_t firstMs, lastMs, odoAtFirst;   // the clock: since the last stillness
+    uint32_t checkMs, checkOdo;             // once-a-minute stillness sample
+    uint8_t still;                          // still minutes in a row
     bool active, tripped;
 };
 
@@ -102,8 +111,18 @@ static inline bool followNote(FollowTrack& f, uint32_t now, uint32_t odo) {
     if (!f.active || (uint32_t)(now - f.lastMs) > FOLLOW_GAP_MS) {
         f.active = true; f.tripped = false;
         f.firstMs = now; f.odoAtFirst = odo;
+        f.checkMs = now; f.checkOdo = odo; f.still = 0;
     }
     f.lastMs = now;
+    if ((uint32_t)(now - f.checkMs) >= 60000UL) {
+        if (odo - f.checkOdo < FOLLOW_STILL_APS) {
+            if (f.still < 255) f.still++;
+            if (f.still >= FOLLOW_STILL_MINS) { f.firstMs = now; f.odoAtFirst = odo; }
+        } else {
+            f.still = 0;
+        }
+        f.checkMs = now; f.checkOdo = odo;
+    }
     if (f.tripped) return false;
     if ((uint32_t)(now - f.firstMs) >= FOLLOW_MIN_MS && odo - f.odoAtFirst >= FOLLOW_MIN_APS) {
         f.tripped = true;

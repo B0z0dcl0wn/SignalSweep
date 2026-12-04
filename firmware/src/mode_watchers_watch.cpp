@@ -964,7 +964,7 @@ static volatile AlertCategory pendingAlertCat = ALERT_GENERIC;
 static uint8_t beepMask = BEEP_MASK_DEFAULT;
 
 // Follow detection's location-free odometer (follow_detect.h): count of
-// never-before-heard AP BSSIDs. ~4 KB, in PSRAM, allocated once by
+// never-before-heard AP BSSIDs. ~4 KB, PSRAM when there is any, allocated once by
 // startWatchersWatch(); null = no PSRAM, feature off. Written only by the
 // single-threaded promiscuous callback, no lock); `count` is read by the BLE
 // callback and the 1 Hz task, a single aligned word.
@@ -3396,8 +3396,9 @@ void startWatchersWatch() {
     // the warm-up is measured from power-on.
     if (apOdo == nullptr) {
         apOdo = (ApOdometer*)heap_caps_malloc(sizeof(ApOdometer), MALLOC_CAP_SPIRAM);
+        if (!apOdo) apOdo = (ApOdometer*)heap_caps_malloc(sizeof(ApOdometer), MALLOC_CAP_8BIT);   // no PSRAM: 4 KB internal
         if (apOdo) odoInit(*apOdo, millis());
-        else ESP_LOGW(TAG, "No PSRAM for the AP odometer: follow detection off");
+        else ESP_LOGW(TAG, "No memory for the AP odometer: follow detection off");
     }
 
     if (xSemaphoreTake(watchersMutex, pdMS_TO_TICKS(200)) == pdTRUE) {

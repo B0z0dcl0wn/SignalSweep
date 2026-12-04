@@ -85,13 +85,59 @@ static void test_gap_restarts() {
         assert(!followNote(f, t, odo += 10));
 }
 
-// Long enough but not moving enough (slow crawl / few APs): no trip.
+// Long enough but not moving enough (slow crawl / few APs): no trip, and the
+// stillness means a later nudge past the AP count does not trip either.
 static void test_time_without_movement() {
     FollowTrack f = {};
     assert(!followNote(f, 0, 0));
     uint32_t t = 60000;
     for (; t <= FOLLOW_MIN_MS + 60000; t += 60000) assert(!followNote(f, t, FOLLOW_MIN_APS - 1));
-    assert(followNote(f, t, FOLLOW_MIN_APS));
+    assert(!followNote(f, t, FOLLOW_MIN_APS));
+}
+
+// Drive a tag that sat with you for an hour first (parked at home, or a
+// stranger's beside you in a garage): the clock starts when you move, so it
+// trips 15 min into the drive, never in the first minute.
+static uint32_t driveAfterParked(uint32_t parkedMs) {
+    FollowTrack f = {};
+    uint32_t t = 0, odo = 100;
+    for (; t < parkedMs; t += 20000) assert(!followNote(f, t, odo));
+    uint32_t start = t;
+    for (; t < start + 3600000; t += 20000) {
+        odo += 10;   // 30 APs/min
+        if (followNote(f, t, odo)) return t - start;
+    }
+    return 0xFFFFFFFFu;
+}
+static void test_parked_then_drive() {
+    uint32_t a = driveAfterParked(3600000);
+    assert(a >= FOLLOW_MIN_MS - 60000 && a <= FOLLOW_MIN_MS + 60000);
+    a = driveAfterParked(840000);   // 14 min beside a stranger, then the same road
+    assert(a >= FOLLOW_MIN_MS - 60000);
+}
+
+// A red light (2 still minutes) mid-drive does not restart a real follower.
+static void test_red_light_keeps_clock() {
+    FollowTrack f = {};
+    uint32_t odo = 0, t = 0, tripAt = 0;
+    for (; t < 3600000 && !tripAt; t += 20000) {
+        bool stopped = t >= 300000 && t < 420000;   // minutes 5-7 stopped
+        if (!stopped) odo += 10;
+        if (followNote(f, t, odo)) tripAt = t;
+    }
+    assert(tripAt >= FOLLOW_MIN_MS && tripAt <= FOLLOW_MIN_MS + 60000);
+}
+
+// A long stop (5 min, a garage queue) does restart it.
+static void test_long_stop_restarts() {
+    FollowTrack f = {};
+    uint32_t odo = 0, t = 0, tripAt = 0;
+    for (; t < 3600000 && !tripAt; t += 20000) {
+        bool stopped = t >= 600000 && t < 900000;   // minutes 10-15 stopped
+        if (!stopped) odo += 10;
+        if (followNote(f, t, odo)) tripAt = t;
+    }
+    assert(tripAt >= 900000 + FOLLOW_MIN_MS - 180000);
 }
 
 // millis() wrap mid-follow.
@@ -112,6 +158,9 @@ int main() {
     test_traffic_tag_no_trip();
     test_gap_restarts();
     test_time_without_movement();
+    test_parked_then_drive();
+    test_red_light_keeps_clock();
+    test_long_stop_restarts();
     test_wrap();
     puts("follow_detect_test: ok");
     return 0;
