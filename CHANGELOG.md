@@ -4,6 +4,8 @@ All notable changes to SignalSweep are recorded here.
 
 ## [Unreleased]
 
+## [0.14.0] — 2026-12-04 — Following you
+
 ### Fixed -- The C5 restarts a Bluetooth scan that stopped on its own
 
 - On a drive, a C5 stopped hearing all Bluetooth after a capture at a stop

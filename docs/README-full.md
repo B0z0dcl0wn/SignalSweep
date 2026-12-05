@@ -102,9 +102,13 @@ mode that matters is *it quietly recorded where you have been*.
 - **No passive location tracking.** Geolocation is a one-shot `getFix()` on a
   path you explicitly consent to — never a background `watchPosition`.
 - **One persisted secret, opt in.** Location pins you confirm per device, stored
-  only as AES-GCM ciphertext behind a PIN (Web Crypto, PBKDF2). Recording
-  defaults to off. Detecting and beeping never ask for the PIN — it gates
-  viewing and export only.
+  in the app's private storage, which Android encrypts under your lock screen;
+  app backup is off, so they never ride a cloud backup. Recording defaults to
+  off. (The old PIN was dropped in 0.14.0: once the blob left the phone, a GPU
+  tried every 6-digit PIN in under a minute.)
+- **Follow detection uses no location.** "Following you" knows you are moving
+  by counting Wi-Fi access points it has never heard before, held in board
+  memory and gone at power-off. No coordinate exists anywhere.
 - **It can stop announcing itself.** Receive-only mode stops BLE advertising
   entirely, because a counter-surveillance tool that broadcasts `SignalSweep` to
   every scanner in range — including the hardware it is hunting — is doing the
@@ -172,7 +176,7 @@ briefly shows the boot banner.
 
 See [Threat model](#threat-model) above. Short version: no history, no passive
 location tracking, and the only thing ever written to disk is location pins you
-explicitly confirm, encrypted behind a PIN.
+explicitly confirm, in app-private storage behind your phone's lock screen.
 
 ---
 

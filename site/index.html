@@ -121,7 +121,8 @@
   <p><strong>But wait, there's more.</strong> It decodes the drone <strong>and
   where the pilot is standing</strong>. It hunts a tracker by ear, beeping faster
   as you close in. It catches a fake-AirTag spam storm and <strong>stops crying
-  wolf</strong>. It names your neighbour's pwnagotchi. And when you want it quiet,
+  wolf</strong>. It notices a tracker <strong>riding along with you</strong>, without
+  ever knowing where you are. It names your neighbour's pwnagotchi. And when you want it quiet,
   it stops advertising entirely, so the gear it's hunting can't hunt it back.</p>
 </section>
 
@@ -134,6 +135,10 @@
     <li><strong>Trackers.</strong> Apple Find My, Google, Samsung and Tile. When
         someone floods the area with fakes, you get a handful of beeps, one row that
         says what's going on, and then quiet.</li>
+    <li><strong>A tracker that's following you.</strong> An AirTag or other Find My tag
+        away from its owner that stays with you for 15 minutes of moving gets its own
+        alert. No GPS: the board knows you're moving because it keeps hearing Wi-Fi
+        access points it has never heard before.</li>
     <li><strong>Surveillance hardware.</strong> Flock Safety gear when it's talking,
         Axon body cams, smart glasses. Axon, Flock, ShotSpotter, Genetec, WatchGuard
         Video and Digital Ally addresses beep on sight: nobody but an agency buys that.</li>
@@ -153,8 +158,12 @@
         filter, name and rules all come back after a power cut.</li>
     <li><strong>Both bands.</strong> The C5 sweeps 2.4 and 5 GHz. Every Wi-Fi row
         shows its band and channel, and a dual-band router is one row, not four.</li>
-    <li><strong>Site Survey.</strong> Capture the raw air next to something
-        suspicious, read its signature, photograph it, and export it for DeFlock.</li>
+    <li><strong>Capture tab.</strong> Capture the raw air next to something
+        suspicious with a live packet feed, read its signature, photograph it, and
+        export it for DeFlock.</li>
+    <li><strong>Every client on every network.</strong> Filter off, it hears devices
+        that are connected and never probe, grouped by network. Lock a channel and
+        hunt one down.</li>
     <li><strong>Keeps a log.</strong> What it beeped at and when, on its own flash
         and an SD card if one's fitted. You can turn it off. Never where. Pull it off with
         <a href="pull.html">the export page</a>; the card never leaves the case.</li>
@@ -174,7 +183,8 @@
   <p>It keeps <strong>no trail</strong>. The app shows what's here right now and
   forgets it on disconnect. Vendor names are looked up offline, so no MAC leaves
   your phone. The one location it ever keeps is a pin you say yes to, one device at
-  a time, AES-GCM encrypted behind a PIN, and detecting and beeping never ask for it.</p>
+  a time, kept in the app's private storage behind your phone's lock screen and
+  never in a cloud backup.</p>
   <p>Receive-only stops it advertising <code>SignalSweep</code> to every scanner in
   range, including the hardware it is hunting. It keeps listening and beeping.</p>
 </section>
