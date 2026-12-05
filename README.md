@@ -21,7 +21,8 @@
 
 > **But wait, there's more.** It decodes the drone **and where the pilot is
 > standing**. It hunts a tracker by ear, beeping faster as you close in. It
-> catches a fake-AirTag spam storm and **stops crying wolf**. It names your
+> catches a fake-AirTag spam storm and **stops crying wolf**. It notices a
+> tracker **riding along with you**, without ever knowing where you are. It names your
 > neighbour's pwnagotchi. And when you want it quiet, it stops advertising
 > entirely, so the gear it's hunting can't hunt it back. One small board,
 > flashed from a browser tab. No app store, no account, no cloud.
@@ -98,6 +99,10 @@ device works face-down in a cupholder, a backpack or a jacket pocket.
 | 🎥 Long, short, short | Body cam or smart glasses |
 | 🛸 Rising trill | Drone broadcasting Remote ID |
 | 📍 Fast ticking | Tracker: AirTag, Tile, SmartTag |
+| 🔁 Three quick high-low pairs | **Following you**: a tracker has moved with you for 15 minutes |
+
+After the alert it keeps a short chirp going every 15 seconds while that thing
+is still in range. When the chirps stop, you've left it behind.
 
 Mute any category you don't care about. It's still detected and listed, just quiet.
 
@@ -106,6 +111,7 @@ Mute any category you don't care about. It's still detected and listed, just qui
 **Detects**
 - **Drones, in full.** ASTM F3411 Remote ID over Bluetooth, Wi-Fi beacons and Wi-Fi NAN: ID, altitude, speed, heading, and where the pilot is standing. Often before you hear the props.
 - **Trackers.** Apple Find My, Google, Samsung and Tile. And when someone floods the area with fake ones, one row says what's going on. Tracker beeps are off out of the box, because in a crowd every passing AirTag sets it off. Turn them on in Settings > Alerts, and they stay on through a flood, because a real one hiding in the storm matters more than the noise.
+- **A tracker that's following you.** An AirTag (or other Find My tag) away from its owner that stays with you for 15 minutes of moving gets its own alert, on by default. No GPS: the board knows you're moving because it keeps hearing Wi-Fi access points it has never heard before. Nothing about where you went is stored, anywhere. Google, Samsung and Tile tags aren't covered yet.
 - **Surveillance hardware.** Flock Safety gear when it's talking, Axon body cams, smart glasses, and anything else on a signature list you can edit from the app: OUI, company ID, name, service UUID or SSID. No recompile.
 - **Cop-only gear, on sight.** Axon, Flock, SoundThinking (ShotSpotter), Genetec, Neology, WatchGuard Video and Digital Ally addresses beep on their own. Nobody but an agency buys that hardware, so hearing it is the news.
 - **Attack gear** (opt-in). BLE popup spam, deauth bursts, Pineapple-style karma, Flipper Zero hints, and pwnagotchis by name.
@@ -115,7 +121,9 @@ Mute any category you don't care about. It's still detected and listed, just qui
 - **Survives the plug-pull.** Mute, categories, hunt target, filter, name and rules all come back after a power cut. Yanking the cable is how you're supposed to use it.
 - **Hunts by ear.** Lock one device and walk it down. The beeps speed up as you close in. Keyfob tags that advertise an alert service can be made to ring; the button only appears on those. (AirTags can't be rung by anything but their owner's phone.)
 - **Both bands.** The C5 sweeps 2.4 and 5 GHz Wi-Fi, where a growing share of cameras and access points live. Every Wi-Fi row shows its band and channel, and a dual-band router is one row, not four.
-- **Site Survey.** Park next to something suspicious, capture the raw air, and the app pulls out its signature. Snap a photo, and it's logged to an encrypted finds database you can export for DeFlock.
+- **Capture tab.** Park next to something suspicious, long-press its row, and capture the raw air while a live packet feed scrolls by. The app pulls out its signature. Snap a photo, and it's logged to a finds list you can export for DeFlock.
+- **Every client on every network.** Filter off, it hears devices that are connected and never probe, like a camera on its own VLAN, grouped under their network. Lock a channel, then hunt a client down. A Wi-Fi hunt takes the whole radio.
+- **Label what you found.** Hunted down the smart plug? Name it and pick an icon. The label sits beside what the device says about itself, never instead of it.
 - **Ignore the neighbours.** Something you own keeps setting it off? Ignore that one device (fixed addresses only, up to 16). It stays listed, it just stops beeping, and the board remembers through a power cut.
 - **Keeps a log.** What it beeped at and when, on its own flash and the SD card if one's fitted, for a drive with no phone along. You can turn it off. Never where.
 - **Lights on your terms.** Off, one LED or the whole bar, three brightness levels and five themes, so a parked car doesn't glow like a beacon.
@@ -123,7 +131,7 @@ Mute any category you don't care about. It's still detected and listed, just qui
 **Private by design**
 - **Keeps its mouth shut.** Receive-only stops its Bluetooth advertising, so it isn't announcing itself to the gear it's hunting. It keeps listening and beeping.
 - **No trail.** The app shows what's here right now and forgets it when you disconnect. Vendor names are looked up offline; no MAC ever leaves your phone.
-- **Pins only when you say yes.** One device at a time, AES-GCM encrypted behind a PIN. Off by default, and detection never asks for the PIN.
+- **Pins only when you say yes.** One device at a time, off by default. Pins, finds and photos live in the app's private storage behind your phone's lock screen, and never ride a cloud backup.
 
 ## The full build
 
@@ -132,7 +140,7 @@ Mute any category you don't care about. It's still detected and listed, just qui
 | **Board** | Seeed Studio XIAO ESP32-C5 |
 | **Radios** | Bluetooth LE + dual-band Wi-Fi (2.4 and 5 GHz), swept together, nonstop |
 | **Antenna** | External dual-band, U.FL |
-| **Alerts** | Passive buzzer (four patterns, three volumes) and an addressable LED bar |
+| **Alerts** | Passive buzzer (five patterns, three volumes) and an addressable LED bar |
 | **Storage** | microSD for session logs and packet captures, plus an alert log on the board itself |
 | **Power** | USB-C: a phone, a car port or any battery bank |
 | **App** | Android (APK), or Chrome / Edge on a desktop |
@@ -148,7 +156,7 @@ write, and its only parameter is a MAC.
 
 No cloud, no telemetry, no accounts. The app keeps no history: what's in range
 shows up, and it's wiped when you disconnect. The board logs what it beeped at
-only if you switch that on, and never where. The one location anything keeps is
+(switch it off if you like), never where. The one location anything keeps is
 a pin you say yes to.
 
 Listening to radio is legal in most places. Transmitting usually isn't, and this
