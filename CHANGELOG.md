@@ -4,6 +4,19 @@ All notable changes to SignalSweep are recorded here.
 
 ## [Unreleased]
 
+### Added -- The v5 case STLs
+
+- **`hardware/case-v5/`** ships the slimmer case: a rounded rectangle,
+  32.8 x 70.5 x 21.7 mm, without v3's flared lobes, with the LED row and antenna
+  centred. It is made for the 52 x 28 carrier board. As with v3, print the lid
+  and diffuser that match your LED stick's length (`-54` or `-57`);
+  `case-main.stl` takes either lid. It moves to M2 hardware: M2 heat-set inserts
+  (McMaster 94459A120) in a 3.2 mm bore, 7 mm deep, and M2x8 flat-head screws
+  whose heads sit flush in the lid's countersinks. An M2x10 gives the insert
+  full thread engagement. The insert bore has not been test-printed yet, so
+  print one post as a test piece first. The v3 case stays published for its M3
+  hardware.
+
 ### Changed -- Credits wording
 
 - Updated how the credits, the README and the flasher page describe Colonel

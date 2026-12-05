@@ -65,6 +65,9 @@ hardware/*
 !hardware/case-v3/
 hardware/case-v3/*
 !hardware/case-v3/*.stl
+!hardware/case-v5/
+hardware/case-v5/*
+!hardware/case-v5/*.stl
 
 # Local-only bench programs and side-configs — never published
 firmware/src/bench/
