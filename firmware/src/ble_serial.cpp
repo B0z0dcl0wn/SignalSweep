@@ -243,6 +243,7 @@ String getBleConfigJson() {
 #endif
     doc["rx_only"] = rxOnly;
     doc["ble_scan"] = bleScanOn;
+    doc["scan_restarts"] = getBleScanRestarts();   // BLE scan self-restarts this boot
     doc["wifi_scan"] = wifiScanOn;
     doc["alerts"] = getAlertCount();
     // Alert log (alert_log.h). log_boot/log_secs are the board's current

@@ -211,6 +211,8 @@ void loop() {
             abort();
         } else if (cmd == "CMD:HANG") {
             for (;;) delay(1000);   // a blocked loop(): the C5 loop watchdog must fire
+        } else if (cmd == "CMD:SCANKILL") {
+            NimBLEDevice::getScan()->stop();   // a scan that died on its own: bleScanTick() must restart it
 #endif
         } else if (cmd.length() > 0) {
             processIncomingCommand(cmd);

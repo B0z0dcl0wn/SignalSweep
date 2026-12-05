@@ -52,6 +52,7 @@ void pauseBle(bool pause);
 void bleScanStart();
 void bleScanStop();
 void bleScanTick();   // 1 Hz, from the detector task
+uint32_t getBleScanRestarts();   // self-restarts this boot (CMD:CFG scan_restarts)
 
 /**
  * @brief Pause/resume Wi-Fi scanning globally

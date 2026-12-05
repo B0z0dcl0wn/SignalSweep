@@ -10,6 +10,7 @@
 #include <esp_log.h>
 #include <NimBLEDevice.h>
 #include <esp_wifi.h>
+#include <esp_heap_caps.h>
 
 static const char *TAG = "ModeManager";
 
@@ -64,10 +65,12 @@ void modeManagerInit() {
 // that never completes: -1.9 KB/h, 21 stuck devices in 1.45 h, BLE-only soak,
 // leak followed the radio across boards. A round's end clears the vector on
 // the host task, so no race. 2.x (C5) times those out itself: stays continuous.
-#if !CONFIG_IDF_TARGET_ESP32C5
-#define BLE_SCAN_ROUND_S 30
 static volatile bool bleScanWanted = false;
 static uint8_t bleScanIdleTicks = 0;
+static volatile uint32_t bleScanRestarts = 0;
+uint32_t getBleScanRestarts() { return bleScanRestarts; }
+#if !CONFIG_IDF_TARGET_ESP32C5
+#define BLE_SCAN_ROUND_S 30
 
 static void onScanRoundEnd(NimBLEScanResults) {
     // Also called by stop() on the caller's task; bleScanWanted is false then.
@@ -79,20 +82,20 @@ void bleScanStart() {
     NimBLEScan* sc = NimBLEDevice::getScan();
     sc->clearResults();          // safe: nothing is scanning yet
     sc->setMaxResults(0);
-#if CONFIG_IDF_TARGET_ESP32C5
-    sc->start(0, true, true);
-#else
     bleScanWanted = true;
     bleScanIdleTicks = 0;
-    sc->start(BLE_SCAN_ROUND_S, onScanRoundEnd, true);
+#if CONFIG_IDF_TARGET_ESP32C5
+    bool ok = sc->start(0, true, true);
+#else
+    bool ok = sc->start(BLE_SCAN_ROUND_S, onScanRoundEnd, true);
 #endif
+    if (!ok) ESP_LOGE(TAG, "BLE scan start failed, internal heap %u",
+                      (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
 }
 
 void bleScanStop() {
     NimBLEScan* sc = NimBLEDevice::getScan();
-#if !CONFIG_IDF_TARGET_ESP32C5
     bleScanWanted = false;
-#endif
     sc->setMaxResults(0xFF);
     sc->stop();
     // ponytail: lets an in-flight onResult finish before anyone clears; a
@@ -100,17 +103,20 @@ void bleScanStop() {
     vTaskDelay(pdMS_TO_TICKS(20));
 }
 
-// 1 Hz safety net: a round restart that failed from the callback would leave
-// the S3 BLE-deaf with nothing to say so. Two idle seconds in a row (a round
-// boundary is microseconds) restarts it from here, where it is not scanning.
+// 1 Hz safety net, BOTH boards: a scan that ended on its own (an S3 round
+// restart that failed from the callback; a C5 continuous scan that died --
+// one went BLE-deaf for a whole drive after a capture, 2026-12-04, never
+// reproduced) leaves the board deaf with nothing to say so. Two idle seconds
+// in a row (an S3 round boundary is microseconds) restart it from here, where
+// it is not scanning. Counted (CMD:CFG `scan_restarts`) and printed over USB
+// so a field drive shows whether it ever fires.
 void bleScanTick() {
-#if !CONFIG_IDF_TARGET_ESP32C5
     if (!bleScanWanted || NimBLEDevice::getScan()->isScanning()) { bleScanIdleTicks = 0; return; }
     if (++bleScanIdleTicks >= 2) {
-        ESP_LOGW(TAG, "BLE scan round did not restart; restarting");
+        bleScanRestarts++;
+        sendUsbLine(String("[BLE] scan had stopped; restarted (") + bleScanRestarts + " this boot)");
         bleScanStart();
     }
-#endif
 }
 
 void pauseBle(bool pause) {
