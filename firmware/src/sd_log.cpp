@@ -5,10 +5,12 @@
 #include "sd_store.h"
 #include "alert_log.h"
 #include "host_time.h"
+#include "hardware_manager.h"   // AlertCategory / ALERT_COUNT
 #include <time.h>
 
 // Same order as AlertCategory and read-log.py's CATS.
-static const char* CAT_NAMES[] = {"ALPR/Camera", "Body cam", "Drone", "Tracker", "Other"};
+static const char* CAT_NAMES[] = {"ALPR/Camera", "Body cam", "Drone", "Tracker", "Other", "Following you"};
+static_assert(sizeof(CAT_NAMES) / sizeof(CAT_NAMES[0]) == ALERT_COUNT, "one name per AlertCategory");
 
 static uint32_t anchorOnCard = 0;   // anchor last written into this boot's file
 // This boot's CSV has been seen or created. Only sdLogWrite() makes it, so
@@ -53,7 +55,7 @@ String sdLogCsvLine(uint16_t boot, const SdLogFields& f, uint32_t utcEpoch) {
     o += String(f.secs); o += ',';
     o += utc; o += ',';
     o += mac; o += ',';
-    o += CAT_NAMES[f.cat < 5 ? f.cat : 4]; o += ',';
+    o += CAT_NAMES[f.cat < ALERT_COUNT ? f.cat : ALERT_GENERIC]; o += ',';
     o += csvField(f.rule); o += ',';
     o += csvField(f.name); o += ',';
     o += csvField(f.ssid); o += ',';

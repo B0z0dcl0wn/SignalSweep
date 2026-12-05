@@ -143,8 +143,9 @@ static uint32_t alarmEndTime = 0;
 // buzzer pattern it is the ID: a different shape per category, so it reads
 // across a room and with the buzzer muted. Indexed by AlertCategory; ANIM_BOOT
 // is the power-on sweep. Durations outlast the jingle a little on purpose.
-#define ANIM_BOOT 5
-static const uint16_t ANIM_MS[] = {1600, 900, 1380, 1300, 900, 1200};
+#define ANIM_BOOT ALERT_COUNT
+static const uint16_t ANIM_MS[] = {1600, 900, 1380, 1300, 900, 1500, 1200};
+static_assert(sizeof(ANIM_MS) / sizeof(ANIM_MS[0]) == ALERT_COUNT + 1, "one duration per category + boot");
 static int8_t animCat = -1;  // -1 = none
 static uint32_t animStart = 0;
 
@@ -157,9 +158,11 @@ static volatile bool remindOn = true;
 #define REMIND_GLOW_MS 400
 static int8_t remindCat = -1;   // -1 = none
 static uint32_t remindStart = 0;
-static const uint16_t REMIND_FREQ[] = {1200, 900, 1800, 2000, 800};   // by AlertCategory
+static const uint16_t REMIND_FREQ[] = {1200, 900, 1800, 2000, 800, 2400};   // by AlertCategory
 static const uint8_t REMIND_RGB[][3] = {{255, 0, 0}, {255, 70, 0}, {0, 60, 255},
-                                        {255, 0, 200}, {255, 165, 0}};
+                                        {255, 0, 200}, {255, 165, 0}, {0, 220, 255}};
+static_assert(sizeof(REMIND_FREQ) / sizeof(REMIND_FREQ[0]) == ALERT_COUNT, "one note per category");
+static_assert(sizeof(REMIND_RGB) / sizeof(REMIND_RGB[0]) == ALERT_COUNT, "one colour per category");
 
 static uint32_t dim(uint32_t c, float k) {
     if (k <= 0) return 0;
@@ -227,6 +230,16 @@ static void drawAnimation(int cat, uint32_t e) {
                 for (int i = 0; i < N; i++)
                     strip.setPixelColor(i, dim(strip.Color(255, 0, 200),
                                                falloff(fabsf(fabsf(i - mid) - wave), 1.2f) * fade));
+            }
+            break;
+        }
+        case ALERT_FOLLOW: {  // something on your tail: a cyan dot runs the bar
+                              // with a second one close behind it, three times
+            uint32_t t = e % 500;
+            float lead = t / 500.0f * (N + 2);
+            for (int i = 0; i < N; i++) {
+                float k = falloff(fabsf(i - lead), 1.2f) + falloff(fabsf(i - (lead - 2.5f)), 1.2f);
+                strip.setPixelColor(i, dim(strip.Color(0, 220, 255), k));
             }
             break;
         }
@@ -981,7 +994,7 @@ bool getRemind() {
 // Never through flashActive: flash frames skip applyTheme(), and a reminder
 // must look like the category's alert under every theme and LED mode.
 bool triggerReminderChirp(AlertCategory cat) {
-    if (hwMutex == NULL || (unsigned)cat > ALERT_GENERIC) return false;
+    if (hwMutex == NULL || (unsigned)cat >= ALERT_COUNT) return false;
     if (xSemaphoreTake(hwMutex, pdMS_TO_TICKS(10)) != pdTRUE) return false;
     bool ok = !jinglePlaying && !alarmActive;
     if (ok) {
@@ -1055,6 +1068,9 @@ AlertCategory alertCategoryFromName(const char* category) {
     if (!category) return ALERT_GENERIC;
     String c = String(category);
     c.toLowerCase();
+    // First: a follower's category is a tracker's, renamed on trip, and the
+    // tracker test below would claim anything naming a tag or a tracker.
+    if (c.indexOf("follow") >= 0) return ALERT_FOLLOW;
     if (c.indexOf("drone") >= 0 || c.indexOf("remote id") >= 0 || c.indexOf("uas") >= 0)
         return ALERT_DRONE;
     if (c.indexOf("track") >= 0 || c.indexOf("airtag") >= 0 || c.indexOf("tile") >= 0 ||
@@ -1122,6 +1138,17 @@ void triggerCategoryAlert(AlertCategory cat) {
                 activeJingle[5] = {0, 55};
                 activeJingle[6] = {2000, 45};
                 jingleLength = 7;
+                break;
+            case ALERT_FOLLOW:  // three rising chirp pairs: not a word you hear in traffic
+                activeJingle[0] = {1600, 70};
+                activeJingle[1] = {2400, 90};
+                activeJingle[2] = {0, 120};
+                activeJingle[3] = {1600, 70};
+                activeJingle[4] = {2400, 90};
+                activeJingle[5] = {0, 120};
+                activeJingle[6] = {1600, 70};
+                activeJingle[7] = {2400, 90};
+                jingleLength = 8;
                 break;
             case ALERT_GENERIC:
             default:  // plain warning (matched, unknown category)

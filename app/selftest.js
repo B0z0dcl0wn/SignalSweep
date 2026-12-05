@@ -99,7 +99,7 @@ console.log('[signalsweep self-test] selectors resolve against index.html: ok');
 // "Tracker" mutes body cams instead. Nothing at runtime would tell you.
 const fwEnum = readFileSync(new URL('../firmware/src/hardware_manager.h', import.meta.url), 'utf8')
     .match(/enum AlertCategory \{([^}]*)\}/)[1]
-    .split(/\r?\n/).map(l => (l.match(/\bALERT_([A-Z]+)/) || [])[1]).filter(Boolean);
+    .split(/\r?\n/).map(l => (l.match(/\bALERT_([A-Z]+)/) || [])[1]).filter(k => k && k !== 'COUNT');
 const appBits = [...appSrc.match(/const BEEP_BITS = \{([^}]*)\}/)[1]
     .matchAll(/(\w+):\s*(\d+)/g)].map(m => [m[1], Number(m[2])]);
 const bitDrift = [];
@@ -710,19 +710,19 @@ if (!maxRecs || maxRecs !== appMax) logFail.push(`ring capacity drifted: firmwar
 // The bench env shrinks it with -D, so it has to stay overridable.
 if (!/#ifndef ALERT_LOG_MAX_RECS/.test(logSrc)) logFail.push('ALERT_LOG_MAX_RECS is no longer overridable (the logtest bench env cannot shrink the ring)');
 
-// Fresh-board defaults: trackers silent (0x17 = all but bit 3), flash log on.
+// Fresh-board defaults: trackers silent (0x37 = all but bit 3; Following, bit 5, on), flash log on.
 const wwDefaults = readFileSync(new URL('../firmware/src/mode_watchers_watch.cpp', import.meta.url), 'utf8');
 if (!/static uint8_t beepMask = BEEP_MASK_DEFAULT;/.test(wwDefaults) || !/getUChar\("beepmask", BEEP_MASK_DEFAULT\)/.test(wwDefaults)) logFail.push('beep mask no longer boots to BEEP_MASK_DEFAULT');
 if (!/static bool alertLogOn = true;/.test(wwDefaults) || !/getBool\("log", true\)/.test(wwDefaults)) logFail.push('flash alert log no longer defaults on');
-if (!/#define BEEP_MASK_DEFAULT 0x17/.test(readFileSync(new URL('../firmware/src/mode_watchers_watch.h', import.meta.url), 'utf8'))) logFail.push('BEEP_MASK_DEFAULT is not all-but-trackers');
+if (!/#define BEEP_MASK_DEFAULT 0x37/.test(readFileSync(new URL('../firmware/src/mode_watchers_watch.h', import.meta.url), 'utf8'))) logFail.push('BEEP_MASK_DEFAULT is not all-but-trackers');
 
 // Category byte order == AlertCategory order, or every logged alert reads back
 // as the wrong kind of device.
 const enumOrder = (hwSrc2.match(/enum AlertCategory \{([\s\S]*?)\}/) || [, ''])[1]
-    .split('\n').map(l => (l.match(/ALERT_([A-Z]+)/) || [])[1]).filter(Boolean);
+    .split('\n').map(l => (l.match(/ALERT_([A-Z]+)/) || [])[1]).filter(k => k && k !== 'COUNT');
 const appCats = (appSrc.match(/const LOG_CATS = \[([^\]]*)\]/) || [, ''])[1]
     .split(',').map(s => s.trim().replace(/^'|'$/g, '')).filter(Boolean);
-const catWord = { ALPR: 'alpr', BODYCAM: 'body', DRONE: 'drone', TRACKER: 'tracker', GENERIC: 'other' };
+const catWord = { ALPR: 'alpr', BODYCAM: 'body', DRONE: 'drone', TRACKER: 'tracker', GENERIC: 'other', FOLLOW: 'following' };
 if (enumOrder.length !== appCats.length) {
     logFail.push(`LOG_CATS has ${appCats.length} entries, AlertCategory has ${enumOrder.length}`);
 } else {
@@ -760,6 +760,34 @@ if (!/alertLogTick\(\);/.test(wwSrc)) logFail.push('the 1 Hz task no longer tick
 
 if (logFail.length) { console.log('FAIL: alert log:', logFail); process.exit(1); }
 console.log('[signalsweep self-test] alert log record + write path: ok');
+
+// Follow detection (follow_detect.h, 2026-12-03). The trip renames a target to
+// FOLLOW_CATEGORY and every later piece (alert word, log cat, reminder, app
+// label) reads that name, so the name must survive adverts and win the keyword
+// race on both sides.
+{
+    const ww = wwDefaults, hh = hwSrc2, fl = [];
+    const hc = readFileSync(new URL('../firmware/src/hardware_manager.cpp', import.meta.url), 'utf8');
+    const fwFn = (hc.match(/AlertCategory alertCategoryFromName\([\s\S]*?\n\}/) || [''])[0];
+    if (!(fwFn.indexOf('"follow"') >= 0 && fwFn.indexOf('"follow"') < fwFn.indexOf('"track"')))
+        fl.push('alertCategoryFromName() no longer tests "follow" before "track"');
+    const appFn = (appSrc.match(/function categoryOf\([\s\S]*?\n {8}\}/) || [''])[0];
+    if (!(appFn.indexOf("'follow'") >= 0 && appFn.indexOf("'follow'") < appFn.indexOf("'track'")))
+        fl.push('categoryOf() no longer tests follow before track');
+    if (!/#define FOLLOW_CATEGORY "Following you"/.test(hh)) fl.push('FOLLOW_CATEGORY renamed (it is the wire/log label)');
+    if (!/matchedCategory\.length\(\) > 0 && !target\.follow\.tripped/.test(ww))
+        fl.push('an advert can rename a tripped follower back to Tracker');
+    if (!/separatedTag && followNote\(/.test(ww) || !/separatedTag = \(fm == 1 \|\| fm == 2\)/.test(ww))
+        fl.push('follow detection no longer limited to separated Find My tags (a Tile owner would trip every drive)');
+    if (!/isKey\("bmv"\)\) mask \|= 1 << ALERT_FOLLOW/.test(ww) || !/putUChar\("bmv", 1\)/.test(ww))
+        fl.push('beep mask migration gone: upgraded boards would get Following muted');
+    if (!/#define ANIM_BOOT ALERT_COUNT/.test(hc)) fl.push('ANIM_BOOT must sit after the last category');
+    const pio = readFileSync(new URL('../firmware/platformio.ini', import.meta.url), 'utf8');
+    if (/FOLLOW_MIN_MS|FOLLOW_MIN_APS|FOLLOW_WARMUP_MS|FOLLOW_GAP_MS/.test(pio))
+        fl.push('a FOLLOW_* bench override is in platformio.ini');
+    if (fl.length) { console.log('FAIL: follow detection:', fl); process.exit(1); }
+    console.log('[signalsweep self-test] follow detection wiring: ok');
+}
 
 // Reassembler resync: a BLE notification that opens a known message drops a
 // stale partial (a torn push glued onto the next reply lost both on the bench).
@@ -1129,6 +1157,8 @@ for (const want of ['"3081"', '"3082"', '"3083"', '"flipper"', '"Pineapple_"', '
         regFail.push('firmware/test/run.sh no longer runs axon_checks_test');
     if (!/capture_summary_test/.test(readFileSync(new URL('../firmware/test/run.sh', import.meta.url), 'utf8')))
         regFail.push('firmware/test/run.sh no longer runs capture_summary_test');
+    if (!/follow_detect_test/.test(readFileSync(new URL('../firmware/test/run.sh', import.meta.url), 'utf8')))
+        regFail.push('firmware/test/run.sh no longer runs follow_detect_test');
     // fe6c: the bare UUID lists (60); only a serial in its service data beeps,
     // and AxonCadabra's replayed serial never counts as Axon.
     for (const call of ruleCalls.match(/addRule\([^;]*"fe6c"[^;]*\);/gi) || [])

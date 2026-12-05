@@ -7,6 +7,7 @@
 #include <Arduino.h>
 #include <vector>
 #include <ArduinoJson.h>
+#include "follow_detect.h"
 
 /**
  * @brief Information about a signature rule for surveillance device detection
@@ -76,6 +77,10 @@ struct WatcherTargetInfo {
     // Last Wi-Fi channel this target was heard on, 0 = unknown / BLE only. The
     // app turns it into a 2.4G / 5G badge; last heard wins.
     uint8_t wifiCh     = 0;
+    // Follow detection (follow_detect.h): separated Find My tags only. Once
+    // tripped, `type` becomes FOLLOW_CATEGORY and stays it, so the alert, the
+    // log record, the reminder chirp and the app all read "Following you".
+    FollowTrack follow = {};
     // The AP an associated client was heard sending data to (addr1 of a ToDS
     // frame), all zero = none. Resolved to that AP's SSID at report time as
     // "net". Only set by the data-frame path, which runs only with scanAll on.
@@ -185,10 +190,11 @@ bool getAttackDetect();
 // Per-category buzzer mute. One bit per AlertCategory (hardware_manager.h), so
 // bit 0 = ALERT_ALPR ... bit 4 = ALERT_GENERIC. The app mirrors this bit order
 // in BEEP_BITS (app/public/app.js) — keep the two in step.
-#define BEEP_MASK_ALL 0x1F
+#define BEEP_MASK_ALL 0x3F
 // Fresh board: everything but trackers (bit 3). In a crowd every passing AirTag
 // beeps, so trackers are an opt-in, like hacking gear. Still detected and listed.
-#define BEEP_MASK_DEFAULT 0x17
+// Following (bit 5) is on: it is the tracker alert worth hearing.
+#define BEEP_MASK_DEFAULT 0x37
 
 /**
  * @brief Choose which device categories are allowed to sound the buzzer.

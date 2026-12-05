@@ -172,8 +172,16 @@ enum AlertCategory {
     ALERT_BODYCAM,    // Axon-style body cam        — long-short-short
     ALERT_DRONE,      // Remote-ID drone            — rising trill
     ALERT_TRACKER,    // AirTag-style tracker       — fast ticking
-    ALERT_GENERIC     // matched, category unknown  — plain warning
+    ALERT_GENERIC,    // matched, category unknown  — plain warning
+    ALERT_FOLLOW,     // separated tracker moving with you — insistent chirps
+    ALERT_COUNT       // not a category: array size, first free animation index
 };
+// Appended, never reordered: the value is the alert log's `cat` byte, the
+// beep-mask bit and BEEP_BITS in app.js.
+//
+// Category string of a tripped follower (follow_detect.h). Contains "follow",
+// which alertCategoryFromName() tests FIRST, before "track"/"tag" can claim it.
+#define FOLLOW_CATEGORY "Following you"
 
 /**
  * @brief Map a signature/detector category string to an AlertCategory.

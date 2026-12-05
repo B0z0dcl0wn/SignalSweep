@@ -24,7 +24,7 @@ from datetime import datetime
 import serial
 
 REC = 16
-CATS = ["ALPR/Camera", "Body cam", "Drone", "Tracker", "Other"]
+CATS = ["ALPR/Camera", "Body cam", "Drone", "Tracker", "Other", "Following you"]
 EPOCHS = {}  # boot -> UTC epoch at secs 0, from the logrd header
 
 

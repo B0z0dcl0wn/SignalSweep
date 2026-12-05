@@ -34,6 +34,7 @@
 #include <vector>
 #include "attack_detectors.h"
 #include "axon_checks.h"
+#include "follow_detect.h"
 #include <algorithm>
 #include "hardware_manager.h"
 #include "capabilities.h"
@@ -962,6 +963,14 @@ static volatile AlertCategory pendingAlertCat = ALERT_GENERIC;
 // Persisted (sweep-st/beepmask): headless means a power cycle must not undo it.
 static uint8_t beepMask = BEEP_MASK_DEFAULT;
 
+// Follow detection's location-free odometer (follow_detect.h): count of
+// never-before-heard AP BSSIDs. ~4 KB, PSRAM when there is any, allocated once by
+// startWatchersWatch(); null = no PSRAM, feature off. Written only by the
+// single-threaded promiscuous callback, no lock); `count` is read by the BLE
+// callback and the 1 Hz task, a single aligned word.
+static ApOdometer* apOdo = nullptr;
+static uint32_t apOdoCount() { return apOdo ? *(volatile uint32_t*)&apOdo->count : 0; }
+
 // Write every sounded alert to flash (alert_log.h). On by default, so a board
 // with no card still keeps a record, and persisted (sweep-st/log) -- headless
 // means a power cycle must not undo it.
@@ -1037,7 +1046,7 @@ static void noteAlertForTarget(WatcherTargetInfo& t, int bestWeight, const Strin
 // before any later mute, hunt, egg or ignore.
 #define REMIND_INTERVAL_MS 15000   // 30 s felt too sparse on the bench (user, 2026-12-03)
 #define REMIND_HEARD_MS    10000
-static uint32_t lastRemindMs[ALERT_GENERIC + 1];
+static uint32_t lastRemindMs[ALERT_COUNT];
 
 // Called from watchersPeriodicTask() under watchersMutex. Returns the category
 // to chirp, or -1. Categories with nothing alerted-and-heard have their clock
@@ -1054,7 +1063,7 @@ static int dueReminderLocked(uint32_t now) {
         }
     }
     int due = -1;
-    for (int c = 0; c <= ALERT_GENERIC; c++) {
+    for (int c = 0; c < ALERT_COUNT; c++) {
         if (!(heard & (1 << c))) lastRemindMs[c] = now;
         else if (due < 0 && now - lastRemindMs[c] >= REMIND_INTERVAL_MS) due = c;
     }
@@ -1803,6 +1812,7 @@ class WatchersScanCallbacks : public NimBLEAdvertisedDeviceCallbacks {
             // strong, unambiguous match, so they set the category directly.
             String trackerNet = bleTrackerNetwork(advertisedDevice);
             bool droneDecoded = false;
+            bool separatedTag = false;
             AxonSignalKind axonSig = AXON_SIG_NONE;
             const char* axonTag = nullptr;
             if (bleDecodeRemoteId(advertisedDevice, bleUas)) {
@@ -1815,6 +1825,10 @@ class WatchersScanCallbacks : public NimBLEAdvertisedDeviceCallbacks {
                 }
             } else if (bleIsAirtag(advertisedDevice)) {
                 uint8_t fm = findMyKind(advertisedDevice);
+                // Long form + AirTag / other tag = away from its owner. v1 follows
+                // only these: a Tile has no separated flag, so the buyer's own
+                // Tile would trip every drive.
+                separatedTag = (fm == 1 || fm == 2);
                 int fmW = (fm == 1 || fm == 2) ? W_TRACKER : W_FINDMY_DEVICE;
                 confidence += fmW;
                 if (fmW > bestWeight) {
@@ -1908,13 +1922,21 @@ class WatchersScanCallbacks : public NimBLEAdvertisedDeviceCallbacks {
                         if (company >= 0) target.bleCompany = company;
                         if (ringable) target.bleRing = true;
                         // Don't let a later non-matching advert wipe a category
-                        // an earlier rule match established.
-                        if (matchedCategory.length() > 0) {
+                        // an earlier rule match established -- nor an advert
+                        // rename a tripped follower back to "Tracker".
+                        if (matchedCategory.length() > 0 && !target.follow.tripped) {
                             target.type = matchedCategory;
                             target.matchedRule = matchedRule;
                         }
                         if (droneDecoded) applyDroneData(target, bleUas);
-                        noteAlertForTarget(target, bestWeight, matchedCategory);
+                        // Follow detection: a fresh alert of its own, through the
+                        // normal path (beep mask, hunt, egg, ignore, log).
+                        if (separatedTag && followNote(target.follow, now, apOdoCount())) {
+                            target.type = FOLLOW_CATEGORY;
+                            target.alerted = false;
+                        }
+                        noteAlertForTarget(target, bestWeight,
+                                           target.follow.tripped ? String(FOLLOW_CATEGORY) : matchedCategory);
                         found = true;
                         break;
                     }
@@ -1938,6 +1960,7 @@ class WatchersScanCallbacks : public NimBLEAdvertisedDeviceCallbacks {
                     newTarget.tier = tierForConfidence(confidence);
                     newTarget.lastReportedMs = 0;
                     if (droneDecoded) applyDroneData(newTarget, bleUas);
+                    if (separatedTag) followNote(newTarget.follow, now, apOdoCount());
                     makeRoomLocked();
                     trackedTargets.push_back(newTarget);
 
@@ -2234,6 +2257,11 @@ static void watchersWifiPromiscuousCallback(void* buf, wifi_promiscuous_pkt_type
     uint8_t *addr2 = payload + 10;
 
     if (type == WIFI_PKT_DATA) { noteDataClient(payload, packet); return; }
+
+    // Beacon / probe response: an AP. BSSID is addr3; a locally-administered
+    // one is a phone hotspot or a virtual AP, which moves with somebody.
+    if (apOdo && ftype == 0 && (fsubtype == 8 || fsubtype == 5) && !(payload[16] & 0x02))
+        odoNote(*apOdo, payload + 16, millis());
 
     // Remote ID over Wi-Fi NAN: an Action frame addressed to the ASTM NAN
     // cluster 51:6F:9A:01:00:00. The opendroneid helper validates and unpacks
@@ -2747,6 +2775,7 @@ static void persistState() {
     prefs.putBool("scanall", scanAll);
     prefs.putBool("attack", attackDetect);
     prefs.putUChar("beepmask", beepMask);
+    prefs.putUChar("bmv", 1);   // mask knows about ALERT_FOLLOW (restoreWatchersState)
     prefs.putBool("log", alertLogOn);
 #if CONFIG_IDF_TARGET_ESP32C5
     prefs.putUChar("band", sweepBand);
@@ -2761,6 +2790,10 @@ void restoreWatchersState() {
     bool all = prefs.getBool("scanall", false);
     bool atk = prefs.getBool("attack", false);
     uint8_t mask = prefs.getUChar("beepmask", BEEP_MASK_DEFAULT);
+    // A mask stored before Following existed has bit 5 clear, which would ship
+    // the new alert muted to every upgraded board. Turn it on once; persistState()
+    // writes the marker, so an operator's later mute of Following sticks.
+    if (!prefs.isKey("bmv")) mask |= 1 << ALERT_FOLLOW;
     bool logOn = prefs.getBool("log", true);
 #if CONFIG_IDF_TARGET_ESP32C5
     uint8_t band = prefs.getUChar("band", BAND_BOTH);
@@ -3255,6 +3288,16 @@ static void watchersPeriodicTask(void *pvParameters) {
             sendUsbLine(line);   // bench witness: alerts and the log do not move
         }
 
+        // Follow detection's odometer, once a minute over USB only: the witness
+        // for a logging drive and the bench (a trip itself shows as [ALERT]).
+        static uint32_t lastOdoLineMs = 0;
+        if (apOdo && millis() - lastOdoLineMs >= 60000) {
+            lastOdoLineMs = millis();
+            char line[40];
+            snprintf(line, sizeof(line), "[FOLLOW] odo=%lu", (unsigned long)apOdoCount());
+            sendUsbLine(line);
+        }
+
         // Flash, then the optional card, deliberately outside the mutex and off
         // both radio callbacks. Typically zero or one record per second.
         for (const auto& p : toLog) {
@@ -3348,6 +3391,14 @@ void loadWatchersSignatures() {
 void startWatchersWatch() {
     if (watchersMutex == NULL) {
         watchersMutex = xSemaphoreCreateMutex();
+    }
+    // Once per boot, never freed: a restart after a capture keeps counting, and
+    // the warm-up is measured from power-on.
+    if (apOdo == nullptr) {
+        apOdo = (ApOdometer*)heap_caps_malloc(sizeof(ApOdometer), MALLOC_CAP_SPIRAM);
+        if (!apOdo) apOdo = (ApOdometer*)heap_caps_malloc(sizeof(ApOdometer), MALLOC_CAP_8BIT);   // no PSRAM: 4 KB internal
+        if (apOdo) odoInit(*apOdo, millis());
+        else ESP_LOGW(TAG, "No memory for the AP odometer: follow detection off");
     }
 
     if (xSemaphoreTake(watchersMutex, pdMS_TO_TICKS(200)) == pdTRUE) {
