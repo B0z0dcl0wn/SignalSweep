@@ -3374,6 +3374,7 @@
         // ON would show a lie, and with two boards around it would show the
         // wrong board's lie. Painted only from CMD:CFG, like the radios.
         let buzzerOn = null;
+        let scanRestartNoted = '';
         let crashNotedBoot = '';
         // Last crash reported by the connected board (cfg.crash), or null.
         // Belongs to one board -- cleared on disconnect in clearLiveState(),
@@ -3482,6 +3483,12 @@
             // leads the line with it, and Copy JSON should carry it too.
             lastCrash = cfg.crash ? Object.assign({ reset: cfg.reset }, cfg.crash) : null;
             paintCrash();
+            // The board restarted its own Bluetooth scan after finding it
+            // stopped (C5 went BLE-deaf for a drive, 2026-12-04). Say so once a boot.
+            if (cfg.scan_restarts > 0 && scanRestartNoted !== bootKey) {
+                scanRestartNoted = bootKey;
+                showToast(devName + ' restarted its Bluetooth scan ' + cfg.scan_restarts + 'x this boot', 'alert');
+            }
             // Alert log. log_boot/log_secs are the board's current ordering key:
             // the bookmark a session starts from. They also feed this phone's
             // own fallback guess (noteBootEpoch/logBootEpochs) for dating

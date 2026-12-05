@@ -4,6 +4,22 @@ All notable changes to SignalSweep are recorded here.
 
 ## [Unreleased]
 
+### Fixed -- The C5 restarts a Bluetooth scan that stopped on its own
+
+- On a drive, a C5 stopped hearing all Bluetooth after a capture at a stop
+  and stayed that way until it was rebooted. Wi-Fi kept working, so the board
+  looked alive. It could not be reproduced on the bench. The S3 already had a
+  once-a-second check that restarts a scan that should be running and isn't;
+  the C5 skipped it. Both boards run it now.
+- Each restart prints `[BLE] scan had stopped; restarted (N this boot)` over
+  USB and adds to `scan_restarts` in `CMD:CFG`. The app shows a one-time
+  notice when a board reports restarts. A scan start that fails logs the free
+  internal heap.
+- The check never overrides a scan you turned off: the Bluetooth toggle, a
+  Wi-Fi hunt and a ring all clear the "wanted" flag it checks. Bench, C5: a
+  forced stop (`CMD:SCANKILL`, test builds only) restarted within 2 s, with
+  the fake AirTag back and the counter at 1. `CMD:BLE_SCAN:OFF` stayed off.
+
 ### Added -- The v5 case STLs
 
 - **`hardware/case-v5/`** ships the slimmer case: a rounded rectangle,
@@ -13,9 +29,10 @@ All notable changes to SignalSweep are recorded here.
   `case-main.stl` takes either lid. It moves to M2 hardware: M2 heat-set inserts
   (McMaster 94459A120) in a 3.2 mm bore, 7 mm deep, and M2x8 flat-head screws
   whose heads sit flush in the lid's countersinks. An M2x10 gives the insert
-  full thread engagement. The insert bore has not been test-printed yet, so
-  print one post as a test piece first. The v3 case stays published for its M3
-  hardware.
+  full thread engagement. The case is print-tested, insert bore included. It is
+  also on Printables:
+  <https://www.printables.com/model/1941815-signalsweep-case-v5-slim-m2-hardware>.
+  The v3 case stays published for its M3 hardware.
 ### Added -- Following you: a tracker that moves with you
 
 A tracker away from its owner that stays with you while you travel is the stalker pattern, so the board now has an alert for exactly that: **Following you**. It works headless and uses no location at all.
