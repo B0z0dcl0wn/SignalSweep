@@ -6,7 +6,7 @@ import { execSync } from 'node:child_process';
 // The version shown in Settings, substituted into index.html as %VITE_APP_VERSION%.
 // A build sitting exactly on a release tag with a clean tree is that release;
 // anything else (a bench build, a branch, uncommitted edits) is alpha.
-function appVersion() {
+export function appVersion() {
   const ref = process.env.GITHUB_REF_NAME || '';
   if (/^v\d+\.\d+\.\d+$/.test(ref)) return ref;              // CI tag build
   try {

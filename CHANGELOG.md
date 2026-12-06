@@ -4,6 +4,36 @@ All notable changes to SignalSweep are recorded here.
 
 ## [Unreleased]
 
+### Added -- The board reports its firmware version, and the app says when to update
+
+- Every build now carries a version string, `"fw"` in `CMD:CFG` and on the
+  USB boot banner. `firmware/fw_version.py` builds it by exactly the rule
+  the app's `vite.config.js` uses: a tag build is `v0.15.0`, anything else
+  (a bench build, a branch, uncommitted edits) is `v0.15.0 alpha ...`. The
+  self-test runs both on the same tree and fails if they ever disagree, and
+  fails if `platformio.ini` stops running the script in both `[common]` and
+  `[env:c5]` (the C5 env does not extend `[common]`, so it needs its own
+  line). The script writes `src/fw_version.h` only when the string changes,
+  so an unchanged build recompiles nothing.
+- Settings shows both versions: `SignalSweep <app> · Firmware <board>`.
+- When a release app talks to a board whose major.minor is older, a banner
+  says so and points at the web flasher, with the one warning that matters:
+  leave **Erase** unticked or the board loses every setting. Firmware from
+  before this change reports no version and counts as older. Patch
+  differences and alpha builds never nag. The banner is per connection and
+  dismissable; nothing is blocked.
+- The Android app gets a **Check for updates** button. One request to
+  GitHub's latest-release API, only when you tap it, carrying nothing about
+  the board; a newer release links straight to its `.apk` in the browser.
+  There is no background check: a detector that phones home on a schedule
+  leaves exactly the kind of trail it exists to avoid. The self-test pins
+  that this is the app's only network request of its own and that only the
+  Settings button calls it.
+- Firmware updates stay on USB. Updating over Bluetooth needs a second app
+  slot to write into (the partition table has one) and a buffer the C5
+  doesn't have, and the partition change itself could only be applied over
+  USB anyway.
+
 ## [0.14.0] — 2026-12-04 — Following you
 
 ### Fixed -- The C5 restarts a Bluetooth scan that stopped on its own

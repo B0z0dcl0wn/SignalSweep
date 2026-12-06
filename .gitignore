@@ -73,3 +73,4 @@ hardware/case-v5/*
 firmware/src/bench/
 *.local.ini
 docs/SignalSweep-Brand/
+firmware/src/fw_version.h

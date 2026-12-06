@@ -925,6 +925,11 @@
             border:1px solid var(--ss-cyan); border-radius:6px; cursor:pointer; font-weight:700;
             font-size:0.82rem; color:var(--ss-cyan); background:color-mix(in srgb, var(--ss-cyan) 12%, transparent); }
         .lock-bar[hidden] { display:none; }
+        .fw-bar { margin:0.4rem 0; padding:0.6rem; border:1px solid var(--ss-line); border-radius:6px;
+            font-size:0.82rem; line-height:1.5; color:var(--ss-text); background:rgba(255,255,255,0.05); }
+        .fw-bar a, .set-ver a { color:var(--ss-cyan); }
+        .fw-bar .ctrl-btn { display:block; margin-top:0.4rem; min-height:44px; }
+        .fw-bar[hidden] { display:none; }
         .scope-act.net-head { width:100%; justify-content:flex-start; margin:0.5rem 0 0.3rem; gap:0.5rem; }
         .net-sub { color:var(--ss-text-muted); font-weight:400; }
         .scope-act { padding:0.6rem 0.9rem; min-height:44px; border-radius:6px; cursor:pointer;
@@ -1082,6 +1087,15 @@
              channel, so it must never look like a normal sweep. Painted only
              from the push's "lock"; tapping it sends {"chan":0}. -->
         <button class="lock-bar" id="lock-bar" hidden onclick="setChanLock(0)"></button>
+
+        <!-- Firmware older (major.minor) than this release app. Once per
+             connect, dismissable, blocks nothing. paintVersion() owns it. -->
+        <div class="fw-bar" id="fw-bar" hidden>
+            <span id="fw-bar-msg"></span>
+            Update it at <a href="https://flash.signalsweep.net/" onclick="event.preventDefault(); openExternal(FLASHER_URL)">flash.signalsweep.net</a>
+            from a computer with Chrome or Edge. Leave <strong>Erase</strong> unticked to keep your settings.
+            <button class="ctrl-btn" onclick="dismissFwBar()">Dismiss</button>
+        </div>
 
         <!-- Recording. One bracketed act, not two settings you hope are both
              on: Start turns the board's alert log on and arms the pin prompt,
@@ -1268,7 +1282,9 @@
                     <span class="set-idx-c">&rsaquo;</span>
                 </button>
                     <p class="set-note set-opsec">This app keeps no history of what it detected or where you went. The only thing stored is location pins you explicitly confirm and the device labels you set, kept only in the app's private storage and protected by your phone's lock screen. Manage pins under <strong>Survey</strong>.</p>
-                    <p class="set-note set-ver">SignalSweep %VITE_APP_VERSION%</p>
+                    <p class="set-note set-ver">SignalSweep %VITE_APP_VERSION% &middot; Firmware <span id="ver-fw">-</span></p>
+                    <!-- APK only (app.js unhides it). One request, on tap, never in the background. -->
+                    <p class="set-note set-ver" id="ver-check" hidden><button class="ctrl-btn" onclick="checkForUpdate()">Check for updates</button> <span id="ver-result"></span></p>
                 </nav>
 
                 <section class="set-page" id="setp-alerts" data-title="Alerts" hidden>

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 B0z0dcl0wn and the SignalSweep contributors
 
+#include "fw_version.h"
 #include "ble_serial.h"
 #include "mode_manager.h"
 #include "mode_watchers_watch.h"
@@ -221,6 +222,9 @@ String getBleConfigJson() {
     JsonDocument doc;
     doc["cfg"] = true;
     doc["ble_name"] = getBleDeviceName();
+    // Build version (fw_version.py, same rule as the app's). Static, so CFG
+    // only, never the push; the app warns when its major.minor is ahead.
+    doc["fw"] = SWEEP_FW_VERSION;
     doc["rand_mac"] = getRandomMacEnabled();
     // Operator state, so a phone connecting to a board that has been running
     // headless learns what it was already doing rather than assuming defaults.
