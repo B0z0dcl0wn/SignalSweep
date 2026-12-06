@@ -2,6 +2,7 @@
 // Copyright (C) 2026 B0z0dcl0wn and the SignalSweep contributors
 
 #include <Arduino.h>
+#include "fw_version.h"
 #include "hardware_manager.h"
 #include "ble_serial.h"
 #include "mode_manager.h"
@@ -27,6 +28,7 @@ void setup() {
     delay(500);
     Serial.println("\n=================================");
     Serial.println("   SignalSweep Firmware Booting   ");
+    Serial.println("   " SWEEP_FW_VERSION);
     Serial.println("=================================");
 
     // Before anything allocates: read the last crash out of no-init RAM and the

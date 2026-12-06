@@ -3428,7 +3428,88 @@
         // never assume it knows what a given device is called. We ask on
         // connect (CMD:CFG) rather than have the firmware push it every second;
         // identity is static config and the 1 Hz payload is the tight budget.
+        // ---- Versions ----
+        // APP_VERSION comes from src/main.js (Vite's appVersion()); the board's
+        // "fw" from CMD:CFG (firmware/fw_version.py, same format, selftest pins
+        // it). A release is exactly vX.Y.Z; anything else is an alpha build.
+        const APP_VERSION = (typeof window !== 'undefined' && window.APP_VERSION) || '';
+        const RELEASES_API = 'https://api.github.com/repos/B0z0dcl0wn/SignalSweep/releases/latest';
+        const RELEASES_PAGE = 'https://github.com/B0z0dcl0wn/SignalSweep/releases/latest';
+        const RELEASES_DL = 'https://github.com/B0z0dcl0wn/SignalSweep/releases/download/';
+        const FLASHER_URL = 'https://flash.signalsweep.net/';
+        let devFw = null;          // null = not connected; '' = board reports none (pre-fw firmware)
+        let fwBarDismissed = false;   // per connect, reset in clearLiveState()
+        const relVer = s => { const m = /^v(\d+)\.(\d+)\.(\d+)$/.exec(s || ''); return m ? [+m[1], +m[2], +m[3]] : null; };
+        const baseVer = s => { const m = /^v(\d+)\.(\d+)\.(\d+)/.exec(s || ''); return m ? [+m[1], +m[2], +m[3]] : null; };
+        const cmpVer = (a, b) => (a[0] - b[0]) || (a[1] - b[1]) || (a[2] - b[2]);
+        // Warn only when the board's major.minor is behind a RELEASE app. Never
+        // for alpha on either side (the bench); no fw at all = older than this.
+        // ponytail: the flasher republishes alpha firmware on main pushes between
+        // tags, so a buyer flashing then never gets nudged. Rare with batched
+        // pushes; upgrade = compare alpha fw by baseVer() when the app is a release.
+        function fwBehind(app, fw) {
+            const a = relVer(app);
+            if (!a || fw === null) return false;
+            if (fw === '') return true;
+            const f = relVer(fw);
+            return !!f && cmpVer([f[0], f[1], 0], [a[0], a[1], 0]) < 0;
+        }
+        // The update button compares the full version: an alpha counts as the
+        // release it was built after, so v0.14.0 alpha 3 sees v0.14.1, not v0.14.0.
+        function newerRelease(tag, app) {
+            const t = relVer(tag), a = baseVer(app);
+            return !!t && (!a || cmpVer(t, a) > 0);
+        }
+        function openExternal(url) {
+            // Capacitor hands an off-app navigation to the system browser.
+            if (window.Capacitor && window.Capacitor.isNativePlatform()) location.href = url;
+            else window.open(url, '_blank', 'noopener');
+        }
+        function paintVersion() {
+            const fwEl = document.getElementById('ver-fw');
+            if (fwEl) fwEl.textContent = devFw === null ? '-' : (devFw || 'not reported (older firmware)');
+            const bar = document.getElementById('fw-bar');
+            if (!bar) return;
+            const show = !fwBarDismissed && fwBehind(APP_VERSION, devFw);
+            bar.hidden = !show;
+            if (show) document.getElementById('fw-bar-msg').textContent =
+                'Firmware ' + (devFw || '(no version)') + ' is older than this app (' + APP_VERSION + ').';
+        }
+        function dismissFwBar() { fwBarDismissed = true; paintVersion(); }
+        // ponytail: the ONLY network request this app makes on its own account,
+        // and only when tapped. No background check: a detector that phones home
+        // leaves a trail. Nothing about the board goes in it. selftest pins this.
+        async function checkForUpdate() {
+            const out = document.getElementById('ver-result');
+            out.textContent = 'Checking...';
+            try {
+                const r = await fetch(RELEASES_API, { credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store' });
+                if (!r.ok) throw new Error('HTTP ' + r.status);
+                const rel = await r.json();
+                const tag = String(rel.tag_name || '');
+                if (newerRelease(tag, APP_VERSION)) {
+                    out.textContent = tag + ' available. ';
+                    // Straight to the .apk (the release has a dozen firmware
+                    // assets above it), only if it is on this repo's releases.
+                    const apk = (rel.assets || []).map(x => String(x.browser_download_url || ''))
+                        .find(u => u.startsWith(RELEASES_DL) && u.endsWith('.apk'));
+                    const url = apk || RELEASES_PAGE;
+                    const a = document.createElement('a');
+                    a.href = url; a.textContent = 'Download';
+                    a.onclick = e => { e.preventDefault(); openExternal(url); };
+                    out.appendChild(a);
+                } else out.textContent = 'Up to date (latest is ' + (tag || 'unknown') + ').';
+            } catch (e) {
+                out.textContent = 'Could not check: ' + e.message;
+            }
+        }
+        if (typeof document !== 'undefined' && document.getElementById('ver-check') &&
+            window.Capacitor && window.Capacitor.isNativePlatform())
+            document.getElementById('ver-check').hidden = false;   // APK only; the web app is always current
+
         function applyConfigToSettings(cfg) {
+            devFw = typeof cfg.fw === 'string' ? cfg.fw : '';
+            paintVersion();
             if (typeof cfg.uptime === 'number') setTimeout(function () { readPendingLog(cfg.ble_name); }, 1500);
             const nameEl = document.getElementById('cfg-name');
             const rndEl  = document.getElementById('cfg-randmac');
@@ -5677,6 +5758,7 @@
             const ras = document.getElementById('row-act-modal');
             if (ras) ras.classList.remove('active');   // its row is gone with liveMatches
             lockCh = 0; paintLock();
+            devFw = null; fwBarDismissed = false; paintVersion();   // per board, like the ignore list
             // A readback in flight will never complete once the link is gone --
             // fail it now rather than leave the promise hanging and lock out the
             // next attempt on "a readback is already running".
@@ -5789,6 +5871,19 @@
                                      capIngestUsbLine, capApplyCardFrame, capRate, capPaintLive, liveCap: () => liveCap });
             window.__signalsweepSelfTest = async function () {
                 const results = {};
+                // Firmware nudge: major.minor only, never for alpha, no fw = old.
+                results.fwBehindMinor   = fwBehind('v0.15.0', 'v0.14.3') === true;
+                results.fwBehindPatch   = fwBehind('v0.15.2', 'v0.15.0') === false;
+                results.fwBehindAhead   = fwBehind('v0.15.0', 'v0.16.0') === false;
+                results.fwBehindMajor   = fwBehind('v1.0.0', 'v0.99.9') === true;
+                results.fwBehindNoFw    = fwBehind('v0.15.0', '') === true;
+                results.fwBehindOffline = fwBehind('v0.15.0', null) === false;
+                results.fwBehindAppAlpha = fwBehind('v0.15.0 alpha 3-gabc1234', '') === false;
+                results.fwBehindFwAlpha = fwBehind('v0.15.0', 'v0.13.0 alpha dirty') === false;
+                results.newerReleasePatch = newerRelease('v0.15.1', 'v0.15.0') === true;
+                results.newerReleaseSame  = newerRelease('v0.15.0', 'v0.15.0') === false;
+                results.newerReleaseAlpha = newerRelease('v0.15.0', 'v0.15.0 alpha 2-gabc') === false;
+                results.newerReleaseJunk  = newerRelease('nightly', 'v0.15.0') === false;
                 // Signatures page: effective strength shown for every rule,
                 // not just ones with an explicit weight.
                 results.ruleStrengthOui      = ruleStrength({ oui: 'x' }) === 30;

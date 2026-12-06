@@ -18,6 +18,8 @@ import 'leaflet/dist/leaflet.css';
 // records which areas you downloaded, which is the sort of trail this app
 // exists to not keep.
 window.Capacitor = Capacitor;
+// app.js lives in public/ (copied verbatim), so it can't read import.meta.env.
+window.APP_VERSION = import.meta.env.VITE_APP_VERSION;
 window.BleClient = BleClient;
 window.Geolocation = Geolocation;
 window.App = App;

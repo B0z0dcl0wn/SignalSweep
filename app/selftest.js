@@ -157,6 +157,47 @@ if (cfgKeys.length < 5 || cfgUnread.length) {
 }
 console.log('[signalsweep self-test] app reads every CMD:CFG field: ok');
 
+// Versions: the app compares its own version to the board's "fw", so both
+// sides must build the string by the same rule from the same tree.
+{
+    const { appVersion } = await import('./vite.config.js');
+    let py = spawnSync('python', ['firmware/fw_version.py'], { encoding: 'utf8' });
+    if (py.error) py = spawnSync('python3', ['firmware/fw_version.py'], { encoding: 'utf8' });
+    const fw = (py.stdout || '').trim(), app = appVersion();
+    if (py.status !== 0 || fw !== app) {
+        console.log('FAIL: firmware/fw_version.py says', JSON.stringify(fw), 'but vite.config.js says', JSON.stringify(app), py.stderr || '');
+        process.exit(1);
+    }
+    const ini = readFileSync(new URL('../firmware/platformio.ini', import.meta.url), 'utf8');
+    if ((ini.match(/^extra_scripts = pre:fw_version\.py/gm) || []).length < 2) {
+        console.log('FAIL: platformio.ini must run fw_version.py in [common] AND [env:c5] (c5 does not extend common)');
+        process.exit(1);
+    }
+    // Opsec: the update check is the app's only network request of its own,
+    // only on a tap, to a fixed URL carrying nothing about the board.
+    const fetches = appSrc.match(/\bfetch\(/g) || [];
+    const body = appSrc.slice(appSrc.indexOf('async function checkForUpdate('), appSrc.indexOf('async function checkForUpdate(') + 1200);
+    const calls = appSrc.match(/checkForUpdate\b/g) || [];
+    // The other fetch is loadVendors() reading the bundled oui.txt/bt-company.txt.
+    const local = [...appSrc.matchAll(/\btext\('([^']*)'\)/g)].map(m => m[1]);
+    if (fetches.length !== 2 || !/fetch\(u\)/.test(appSrc) || local.join() !== 'oui.txt,bt-company.txt' ||
+        !/fetch\(RELEASES_API,/.test(body) || calls.length !== 1 ||
+        !/RELEASES_API = 'https:\/\/api\.github\.com\/repos\/B0z0dcl0wn\/SignalSweep\/releases\/latest';/.test(appSrc)) {
+        console.log('FAIL: app.js fetches only the bundled vendor lists and fetch(RELEASES_API) inside checkForUpdate(), ' +
+                    'called from nowhere in app.js (only the Settings button)');
+        process.exit(1);
+    }
+    // ...and nothing outside app.js calls it either (it lands on window).
+    const html = readFileSync(new URL('./index.html', import.meta.url), 'utf8');
+    const mainJs = readFileSync(new URL('./src/main.js', import.meta.url), 'utf8');
+    if ((html.match(/checkForUpdate/g) || []).length !== 1 || !/<p [^>]*id="ver-check"[^>]*><button [^>]*onclick="checkForUpdate\(\)"/.test(html) ||
+        /checkForUpdate|fetch\(/.test(mainJs)) {
+        console.log('FAIL: checkForUpdate() may only be called by the #ver-check button in index.html; main.js must not call it or fetch');
+        process.exit(1);
+    }
+}
+console.log('[signalsweep self-test] app/firmware version format + update-check opsec: ok');
+
 // `crash` is built with crashReportToJson(doc["crash"].to<JsonObject>()), not
 // a plain `doc["crash"] =`, so the generic CMD:CFG-unread scan above never
 // sees it -- assert both sides explicitly instead. (CRLF working copy: no
