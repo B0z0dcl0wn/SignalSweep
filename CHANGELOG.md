@@ -4,6 +4,28 @@ All notable changes to SignalSweep are recorded here.
 
 ## [Unreleased]
 
+### Fixed -- A tag next to its owner no longer sets off the unwanted-tracker alert (signatures v26)
+
+- The DULT unwanted-tracker UUID `fcb2` was a plain UUID rule at 70, so it
+  beeped by itself on any tag that sent it. The IETF draft
+  (ietf-wg-dult/accessory-protocol 7cfda78, "Near-owner bit") lets a tag send
+  `fcb2` while its owner is right beside it, with the near-owner bit set:
+  after the UUID, byte 0 is the network ID and bit 0 of byte 1 says near
+  owner (1) or separated (0). Found by the 2026-12-07 upstream scan
+  (soyboitech/beacons 73bedf1 holds it back for the same reason).
+- `fcb2` is now a built-in detector, the same split v25 made for Find My.
+  Bit clear: "Unwanted-tracker alert (DULT)" at the tracker weight (80),
+  beeps. Bit set, or service data too short to read: "DULT tracker (owner
+  nearby)" at 60, listed only. Near-owner tags rotate their address every
+  15 minutes, so listing them instead of beeping also keeps a parked car
+  from chirping at the same tag over and over.
+- The byte check is a pure function (`firmware/src/dult_checks.h`) proven on
+  the host by `firmware/test/dult_checks_test.cpp`. The self-test fails if a
+  bare `fcb2` default rule comes back. No field capture of an `fcb2` tag
+  exists yet; the layout comes from the spec.
+- `SIG_SCHEMA_VERSION` 26 rewrites the defaults on boards that already hold
+  the v25 rule file. Settings > Signatures lists the detector under Always on.
+
 ### Added -- The board reports its firmware version, and the app says when to update
 
 - Every build now carries a version string, `"fw"` in `CMD:CFG` and on the

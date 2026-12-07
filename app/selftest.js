@@ -44,7 +44,7 @@ import { spawnSync } from 'node:child_process';
         console.log('FAIL: firmware/test/run.sh:\n' + (cxx.stdout || '') + (cxx.stderr || ''));
         process.exit(1);
     } else {
-        console.log('[signalsweep self-test] attack_detectors + axon_checks + led_brightness + capture_summary host tests: ok');
+        console.log('[signalsweep self-test] attack_detectors + axon_checks + dult_checks + led_brightness + capture_summary host tests: ok');
     }
 }
 
@@ -1104,8 +1104,14 @@ for (const call of defaults.match(/addRule\([^;]*\);/g) || []) {
     const hasLux = /0x0D53|0x01AB/i.test(call);
     if (hasFd5f !== hasLux) regFail.push(`glasses rule states fd5f/0x0D53 without the other: ${call.replace(/\s+/g, ' ')}`);
 }
-if (!/#define SIG_SCHEMA_VERSION 25\b/.test(wwSrc)) regFail.push('SIG_SCHEMA_VERSION not bumped to 25');
-if (!/\/\/   v25:/.test(wwSrc)) regFail.push('no v25 line in the SIG_SCHEMA_VERSION comment block');
+if (!/#define SIG_SCHEMA_VERSION 26\b/.test(wwSrc)) regFail.push('SIG_SCHEMA_VERSION not bumped to 26');
+if (!/\/\/   v26:/.test(wwSrc)) regFail.push('no v26 line in the SIG_SCHEMA_VERSION comment block');
+// v26: fcb2 is read by bleDultState() (near-owner bit), never a bare UUID rule.
+if (/addRule\([^;]*"fcb2"/i.test(defaults)) regFail.push('bare fcb2 DULT rule is back (near-owner tags would beep)');
+if (!/dult_checks_test/.test(readFileSync(new URL('../firmware/test/run.sh', import.meta.url), 'utf8')))
+    regFail.push('firmware/test/run.sh no longer runs dult_checks_test');
+if (!/int dW = \(dult == DULT_SEPARATED\) \? W_TRACKER : W_DULT_NEAR;/.test(wwSrc))
+    regFail.push('DULT near-owner split gone from the BLE scorer');
 // v20: BLE name substrings anyone can type never beep alone as Flock, and
 // "fs_" (it matches "Chiefs_...") is gone.
 for (const m of wwSrc.matchAll(/addRule\("Flock BLE Name"[^;]*;/g))

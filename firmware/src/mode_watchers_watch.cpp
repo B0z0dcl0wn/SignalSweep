@@ -34,6 +34,7 @@
 #include <vector>
 #include "attack_detectors.h"
 #include "axon_checks.h"
+#include "dult_checks.h"
 #include "follow_detect.h"
 #include <algorithm>
 #include "hardware_manager.h"
@@ -185,7 +186,11 @@ static const char *SIG_FILE_PATH = "/data/signatures.json";
 //        the blackmagic / O.MG / Nugget AP / wifiduck / Evil Crow RF v2 /
 //        NEMO Free WiFi APs (OVERWATCH, BSD-3, values only), GhostESP's
 //        unnumbered Rick Roll lines (60). Snap 98:a4:0e lists at 60.
-#define SIG_SCHEMA_VERSION 25
+//   v26: upstream scan 2026-12-07. The DULT fcb2 UUID rule is gone: the IETF
+//        draft lets a tag send fcb2 next to its owner with a near-owner bit
+//        set. bleDultState() reads it: clear = "Unwanted-tracker alert
+//        (DULT)" at W_TRACKER, set or too short = listed at 60.
+#define SIG_SCHEMA_VERSION 26
 
 static SemaphoreHandle_t watchersMutex = NULL;
 static bool watchersRunning = false;
@@ -767,7 +772,7 @@ static void ensureSignaturesFileExists() {
             addRule("Chipolo Tracker", "Tracker", "", "", "", "fe33");
             addRule("Chipolo Tracker", "Tracker", "", "", "", "fe65");
             addRule("Chipolo Tracker", "Tracker", "", "0x08C3", "", "", 70);
-            addRule("Unwanted-tracker alert (DULT)", "Tracker", "", "", "", "fcb2");
+            // fcb2 (DULT) left the rules at v26: bleDultState() reads its near-owner bit.
 
             serializeJsonPretty(doc, file);
             file.close();
@@ -851,6 +856,7 @@ static void ensureSignaturesFileExists() {
 #define W_BACON      70   // PorkChop BACON vendor IE (v24), Attack only
 #define W_DJI_DRONEID 60  // DJI DroneID vendor IE (v25): proves a DJI stack, not a flight
 #define W_FINDMY_DEVICE 60 // Find My from an iPhone/AirPods away from its owner (v25)
+#define W_DULT_NEAR  60   // DULT fcb2 with the near-owner bit set, or too short to read (v26)
 #define W_ATTACK 90   // attack-detector rows: above CONF_ALERT_MIN, generic beep
 // A single weak, non-Flock-specific signal (a broad OUI prefix, or the Lite-On
 // vendor IE that rides countless consumer WiFi chips) is noise on its own. Only
@@ -1534,6 +1540,16 @@ static bool bleFlockFsName(SWEEP_ADV* dev) {
 // captures on three days, up to -40 dBm) plus two Tiles in the field, and one
 // real FMDN tag turned up at -89 dBm with frame byte 0x40. **Samsung is the one
 // arm no capture has exercised** — it is written from the spec and unproven.
+// v26: DULT fcb2 service data, split on the near-owner bit (dult_checks.h,
+// host-tested). Only a separated tag is a tracker; near-owner or short = 60.
+static DultState bleDultState(SWEEP_ADV* dev, bool* present) {
+    *present = false;
+    if (dev->getServiceDataCount() == 0) return DULT_SHORT;
+    std::string sd = dev->getServiceData(NimBLEUUID((uint16_t)0xFCB2));
+    *present = !sd.empty();
+    return dultState(reinterpret_cast<const uint8_t*>(sd.data()), sd.length());
+}
+
 static String bleTrackerNetwork(SWEEP_ADV* dev) {
     if (dev->getServiceDataCount() == 0) return String();
 
@@ -1811,6 +1827,8 @@ class WatchersScanCallbacks : public NimBLEAdvertisedDeviceCallbacks {
             // Protocol detectors (not signature rules): presence alone is a
             // strong, unambiguous match, so they set the category directly.
             String trackerNet = bleTrackerNetwork(advertisedDevice);
+            bool dultPresent = false;
+            DultState dult = bleDultState(advertisedDevice, &dultPresent);
             bool droneDecoded = false;
             bool separatedTag = false;
             AxonSignalKind axonSig = AXON_SIG_NONE;
@@ -1841,6 +1859,16 @@ class WatchersScanCallbacks : public NimBLEAdvertisedDeviceCallbacks {
                 if (W_TRACKER > bestWeight) {
                     bestWeight = W_TRACKER;
                     matchedRule = trackerNet;
+                    matchedCategory = "Tracker";
+                }
+            } else if (dultPresent) {
+                // v26: only a separated DULT tag beeps; near-owner lists.
+                int dW = (dult == DULT_SEPARATED) ? W_TRACKER : W_DULT_NEAR;
+                confidence += dW;
+                if (dW > bestWeight) {
+                    bestWeight = dW;
+                    matchedRule = (dult == DULT_SEPARATED) ? "Unwanted-tracker alert (DULT)"
+                                                           : "DULT tracker (owner nearby)";
                     matchedCategory = "Tracker";
                 }
             } else if (blePenguin(advertisedDevice)) {
