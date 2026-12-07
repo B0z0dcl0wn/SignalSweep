@@ -4,6 +4,29 @@ All notable changes to SignalSweep are recorded here.
 
 ## [Unreleased]
 
+### Added -- Invoxia GPS trackers, and three smaller fixes from the 2026-11-30 scan (signatures v27)
+
+- Invoxia's cellular GPS trackers (sold for cars and bikes) send no Find My
+  or Google Find Hub frame, so the board could not see them at all. They are
+  found by BLE name now: `LWT` + three digits + `_` at the very start (field
+  capture `LWT100_E7:24`, CIS-C0/RFSentinel f96565a). Anchored, so
+  `MyLWT100_` is not one. Listed at 60 as "Invoxia GPS tracker", never beeps
+  alone: the name proves the product, not that it is following you. Host
+  test in `tracker_checks_test.cpp`; the self-test pins the weight at 60.
+- `fe04` is now "Motorola Solutions device (Openpath door access?)".
+  Fieldwatch 1.2.3 maps it to Openpath door readers (Motorola Solutions owns
+  Openpath, now Avigilon Alta). The registrant was right; the name read as
+  police gear for what is mostly an office door. Still 60, still listed.
+- Wi-Fi Remote ID on `FA:0B:BC` is decoded only for vendor type `0x0D`.
+  China's GB 46750 frames use type `0xF0` with their own layout
+  (sd1471123/esp32-ChinaRemoteID_Scan_Sim, MIT); they still list as "Remote
+  ID Drone" but are never fed to the ASTM decoder, which turned them into
+  garbage fields. Same rule v23 set for Parrot's `90:3A:E6`.
+- Host test for a second deauth false-positive shape: a client roaming
+  between mesh nodes sends about 20 reason-8 disassociations to its own AP
+  (cyd-scanner 2410fce, four field sightings). It stays under the threshold
+  of 30 today; the test makes sure it still does if anyone lowers it.
+
 ### Fixed -- A tag next to its owner no longer sets off the unwanted-tracker alert (signatures v26)
 
 - The DULT unwanted-tracker UUID `fcb2` was a plain UUID rule at 70, so it
@@ -19,8 +42,8 @@ All notable changes to SignalSweep are recorded here.
   nearby)" at 60, listed only. Near-owner tags rotate their address every
   15 minutes, so listing them instead of beeping also keeps a parked car
   from chirping at the same tag over and over.
-- The byte check is a pure function (`firmware/src/dult_checks.h`) proven on
-  the host by `firmware/test/dult_checks_test.cpp`. The self-test fails if a
+- The byte check is a pure function (`firmware/src/tracker_checks.h`) proven
+  on the host by `firmware/test/tracker_checks_test.cpp`. The self-test fails if a
   bare `fcb2` default rule comes back. No field capture of an `fcb2` tag
   exists yet; the layout comes from the spec.
 - `SIG_SCHEMA_VERSION` 26 rewrites the defaults on boards that already hold

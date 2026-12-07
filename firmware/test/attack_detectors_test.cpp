@@ -48,6 +48,16 @@ static void test_deauth_router_kicks_one_client() {
     for (int i = 0; i < 21; i++) c = deauthNote(&st, mac(1), 0, 1000 + i * 100);
     assert(c == 21 && c < ATTACK_DEAUTH_THRESHOLD);
 }
+// Field false positive, mirror shape (cyd-scanner 2410fce, four sightings
+// 2026-11-25/26): an Espressif client roaming between Google mesh nodes sent
+// about 20 unicast reason-8 disassociations to its own AP in a burst. Counted
+// per transmitter it must stay under the threshold, like the router case.
+static void test_deauth_client_leaves_own_ap() {
+    DeauthState st; memset(&st, 0, sizeof(st));
+    uint32_t c = 0;
+    for (int i = 0; i < 20; i++) c = deauthNote(&st, mac(3), 0, 1000 + i * 50);
+    assert(c == 20 && c < ATTACK_DEAUTH_THRESHOLD);
+}
 static void test_deauth_window_slides() {
     DeauthState st; memset(&st, 0, sizeof(st));
     for (int i = 0; i < ATTACK_DEAUTH_THRESHOLD; i++) deauthNote(&st, mac(1), 0, 1000 + i);
@@ -237,6 +247,7 @@ int main() {
     test_deauth_fires_at_threshold();
     test_deauth_slow_trickle_never_fires();
     test_deauth_broadcast_counts_double();
+    test_deauth_client_leaves_own_ap();
     test_deauth_router_kicks_one_client();
     test_deauth_window_slides();
     test_deauth_wrap_safe();

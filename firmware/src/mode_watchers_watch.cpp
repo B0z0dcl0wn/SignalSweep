@@ -34,7 +34,7 @@
 #include <vector>
 #include "attack_detectors.h"
 #include "axon_checks.h"
-#include "dult_checks.h"
+#include "tracker_checks.h"
 #include "follow_detect.h"
 #include <algorithm>
 #include "hardware_manager.h"
@@ -190,7 +190,11 @@ static const char *SIG_FILE_PATH = "/data/signatures.json";
 //        draft lets a tag send fcb2 next to its owner with a near-owner bit
 //        set. bleDultState() reads it: clear = "Unwanted-tracker alert
 //        (DULT)" at W_TRACKER, set or too short = listed at 60.
-#define SIG_SCHEMA_VERSION 26
+//   v27: upstream scan 2026-11-30. Invoxia GPS trackers by name (LWT + 3
+//        digits + _, 60, built in; RF Sentinel field capture). fe04 renamed
+//        "Motorola Solutions device (Openpath door access?)". FA:0B:BC Remote
+//        ID is decoded only for vendor type 0x0D (China's 0xF0 lists).
+#define SIG_SCHEMA_VERSION 27
 
 static SemaphoreHandle_t watchersMutex = NULL;
 static bool watchersRunning = false;
@@ -622,7 +626,9 @@ static void ensureSignaturesFileExists() {
             // Motorola Solutions over Bluetooth (company ID + its two SIG UUIDs).
             addRule("Motorola Solutions device", "Motorola Solutions", "", "0x04EC", "", "", 60);
             addRule("Motorola Solutions device", "Motorola Solutions", "", "", "", "fd8e", 60);
-            addRule("Motorola Solutions device", "Motorola Solutions", "", "", "", "fe04", 60);
+            // fe04: Openpath (now Motorola's Avigilon Alta) door readers, per
+            // Fieldwatch 1.2.3; named so it doesn't read as police gear (v27).
+            addRule("Motorola Solutions device (Openpath door access?)", "Motorola Solutions", "", "", "", "fe04", 60);
             // Police / first-responder drone makers. Remote ID still does the
             // real work; this names the maker when a unit is heard without it.
             addRule("Skydio drone", "Drone maker", "38:1d:14", "", "", "", 60);
@@ -857,6 +863,7 @@ static void ensureSignaturesFileExists() {
 #define W_DJI_DRONEID 60  // DJI DroneID vendor IE (v25): proves a DJI stack, not a flight
 #define W_FINDMY_DEVICE 60 // Find My from an iPhone/AirPods away from its owner (v25)
 #define W_DULT_NEAR  60   // DULT fcb2 with the near-owner bit set, or too short to read (v26)
+#define W_INVOXIA    60   // Invoxia GPS tracker by name: the product, not a follow (v27)
 #define W_ATTACK 90   // attack-detector rows: above CONF_ALERT_MIN, generic beep
 // A single weak, non-Flock-specific signal (a broad OUI prefix, or the Lite-On
 // vendor IE that rides countless consumer WiFi chips) is noise on its own. Only
@@ -1540,7 +1547,7 @@ static bool bleFlockFsName(SWEEP_ADV* dev) {
 // captures on three days, up to -40 dBm) plus two Tiles in the field, and one
 // real FMDN tag turned up at -89 dBm with frame byte 0x40. **Samsung is the one
 // arm no capture has exercised** — it is written from the spec and unproven.
-// v26: DULT fcb2 service data, split on the near-owner bit (dult_checks.h,
+// v26: DULT fcb2 service data, split on the near-owner bit (tracker_checks.h,
 // host-tested). Only a separated tag is a tracker; near-owner or short = 60.
 static DultState bleDultState(SWEEP_ADV* dev, bool* present) {
     *present = false;
@@ -1548,6 +1555,14 @@ static DultState bleDultState(SWEEP_ADV* dev, bool* present) {
     std::string sd = dev->getServiceData(NimBLEUUID((uint16_t)0xFCB2));
     *present = !sd.empty();
     return dultState(reinterpret_cast<const uint8_t*>(sd.data()), sd.length());
+}
+
+// v27: Invoxia GPS tracker by name (tracker_checks.h). Lists at 60: the name
+// proves the product, not that it is following anyone.
+static bool bleInvoxia(SWEEP_ADV* dev) {
+    if (!dev->haveName()) return false;
+    std::string name = dev->getName();
+    return invoxiaName(name.c_str());
 }
 
 static String bleTrackerNetwork(SWEEP_ADV* dev) {
@@ -1869,6 +1884,13 @@ class WatchersScanCallbacks : public NimBLEAdvertisedDeviceCallbacks {
                     bestWeight = dW;
                     matchedRule = (dult == DULT_SEPARATED) ? "Unwanted-tracker alert (DULT)"
                                                            : "DULT tracker (owner nearby)";
+                    matchedCategory = "Tracker";
+                }
+            } else if (bleInvoxia(advertisedDevice)) {
+                confidence += W_INVOXIA;
+                if (W_INVOXIA > bestWeight) {
+                    bestWeight = W_INVOXIA;
+                    matchedRule = "Invoxia GPS tracker";
                     matchedCategory = "Tracker";
                 }
             } else if (blePenguin(advertisedDevice)) {
@@ -2479,6 +2501,11 @@ static void watchersWifiPromiscuousCallback(void* buf, wifi_promiscuous_pkt_type
                 if (id == 221 && elen >= 6 &&
                     ((body[b+2] == 0x90 && body[b+3] == 0x3A && body[b+4] == 0xE6 && body[b+5] == 0x0D) ||
                      (body[b+2] == 0xFA && body[b+3] == 0x0B && body[b+4] == 0xBC))) {
+                    // v27: only vendor type 0x0D carries ASTM messages. China's
+                    // GB 46750 uses FA:0B:BC type 0xF0 with its own layout
+                    // (sd1471123/esp32-ChinaRemoteID_Scan_Sim, MIT): still a
+                    // drone, never fed to the ODID decoder.
+                    bool astmFrame = body[b+5] == 0x0D;
                     odidHeard = true;
                     wifiConfidence += W_DRONE;
                     if (W_DRONE > bestWeight) {
@@ -2492,7 +2519,7 @@ static void watchersWifiPromiscuousCallback(void* buf, wifi_promiscuous_pkt_type
                     // which fed the decoder every subsequent IE plus the FCS as
                     // if it were drone payload.
                     int odidLen = (int)elen - 5;
-                    if (odidLen > 0) {
+                    if (astmFrame && odidLen > 0) {
                         memset(&wifiUas, 0, sizeof(wifiUas));
                         odidDecodeInto(wifiUas, body + b + 7, (size_t)odidLen);
                         droneDecoded = odidUseful(wifiUas);

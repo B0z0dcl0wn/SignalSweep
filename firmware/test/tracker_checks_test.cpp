@@ -1,7 +1,7 @@
-// Host-side test for the v26 DULT near-owner split (src/dult_checks.h).
+// Host-side tests for the v26 tracker checks (src/tracker_checks.h).
 // Layout from the IETF draft: service data after fcb2 = network ID, then a
 // byte whose bit 0 is the near-owner flag.
-#include "../src/dult_checks.h"
+#include "../src/tracker_checks.h"
 #include <cassert>
 #include <cstdio>
 
@@ -15,6 +15,16 @@ int main() {
     assert(dultState(otherBits, sizeof(otherBits)) == DULT_SEPARATED);
     assert(dultState(oneByte, sizeof(oneByte)) == DULT_SHORT);
     assert(dultState(nullptr, 0) == DULT_SHORT);
-    puts("dult_checks: ok");
+
+    // Invoxia: RF Sentinel's capture and its negative cases.
+    assert(invoxiaName("LWT100_E7:24"));
+    assert(!invoxiaName("MyLWT100_E7:24"));   // anchored
+    assert(!invoxiaName("LWT10_E7:24"));      // two digits
+    assert(!invoxiaName("LWT1000_E7"));       // four digits
+    assert(!invoxiaName("LWT100"));           // no underscore
+    assert(!invoxiaName("lwt100_E7:24"));     // case-sensitive, as upstream
+    assert(!invoxiaName("LW"));
+    assert(!invoxiaName(nullptr));
+    puts("tracker_checks: ok");
     return 0;
 }
