@@ -1,0 +1,30 @@
+// Host-side tests for the v26 tracker checks (src/tracker_checks.h).
+// Layout from the IETF draft: service data after fcb2 = network ID, then a
+// byte whose bit 0 is the near-owner flag.
+#include "../src/tracker_checks.h"
+#include <cassert>
+#include <cstdio>
+
+int main() {
+    const uint8_t separated[] = {0x01, 0x00, 0xAA, 0xBB};
+    const uint8_t nearOwner[] = {0x01, 0x01, 0xAA, 0xBB};
+    const uint8_t otherBits[] = {0x02, 0xFE};   // bit 0 clear, the rest set
+    const uint8_t oneByte[]   = {0x01};
+    assert(dultState(separated, sizeof(separated)) == DULT_SEPARATED);
+    assert(dultState(nearOwner, sizeof(nearOwner)) == DULT_NEAR_OWNER);
+    assert(dultState(otherBits, sizeof(otherBits)) == DULT_SEPARATED);
+    assert(dultState(oneByte, sizeof(oneByte)) == DULT_SHORT);
+    assert(dultState(nullptr, 0) == DULT_SHORT);
+
+    // Invoxia: RF Sentinel's capture and its negative cases.
+    assert(invoxiaName("LWT100_E7:24"));
+    assert(!invoxiaName("MyLWT100_E7:24"));   // anchored
+    assert(!invoxiaName("LWT10_E7:24"));      // two digits
+    assert(!invoxiaName("LWT1000_E7"));       // four digits
+    assert(!invoxiaName("LWT100"));           // no underscore
+    assert(!invoxiaName("lwt100_E7:24"));     // case-sensitive, as upstream
+    assert(!invoxiaName("LW"));
+    assert(!invoxiaName(nullptr));
+    puts("tracker_checks: ok");
+    return 0;
+}
