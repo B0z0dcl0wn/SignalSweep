@@ -38,6 +38,7 @@
 #include "follow_detect.h"
 #include <algorithm>
 #include "hardware_manager.h"
+#include "battery.h"
 #include "capabilities.h"
 #include "mode_manager.h"
 #include "c5_radio.h"
@@ -3629,6 +3630,13 @@ String getWatchersTargetsJson() {
     doc["band"] = getBand();   // C5 only, ~9 B; the device is the authority
 #endif
     doc["alerts"] = getAlertCount();
+    // Absent = not in battery mode, so a USB-only unit pays nothing.
+    int batPct = batteryPct();
+    if (batPct >= 0) {
+        doc["bat"] = batPct;
+        if (batteryOnUsb()) doc["bat_usb"] = true;
+        else if (batteryMinutes() >= 0) doc["bat_min"] = batteryMinutes();
+    }
 
     if (watchersMutex != NULL && xSemaphoreTake(watchersMutex, pdMS_TO_TICKS(200)) == pdTRUE) {
 

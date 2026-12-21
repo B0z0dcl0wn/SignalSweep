@@ -1208,6 +1208,8 @@ for (const want of ['"3081"', '"3082"', '"3083"', '"flipper"', '"Pineapple_"', '
         regFail.push('firmware/test/run.sh no longer runs axon_checks_test');
     if (!/capture_summary_test/.test(readFileSync(new URL('../firmware/test/run.sh', import.meta.url), 'utf8')))
         regFail.push('firmware/test/run.sh no longer runs capture_summary_test');
+    if (!/battery_test/.test(readFileSync(new URL('../firmware/test/run.sh', import.meta.url), 'utf8')))
+        regFail.push('firmware/test/run.sh no longer runs battery_test');
     if (!/follow_detect_test/.test(readFileSync(new URL('../firmware/test/run.sh', import.meta.url), 'utf8')))
         regFail.push('firmware/test/run.sh no longer runs follow_detect_test');
     // fe6c: the bare UUID lists (60); only a serial in its service data beeps,
@@ -1301,6 +1303,7 @@ if (/CMD:HANG/.test(crashScan)) crFail.push('CMD:HANG exists outside #ifdef SWEE
 if (!/esp_task_wdt_reconfigure\(&wdt\);\s*enableLoopWDT\(\);/.test(crashScan)) crFail.push('the C5 loop() watchdog is gone (a hang needs a power pull again)');
 if (/CMD:CRASH/.test(crashScan)) crFail.push('CMD:CRASH exists outside #ifdef SWEEP_CRASH_TEST -- it would ship');
 const pioIni = readFileSync(new URL('../firmware/platformio.ini', import.meta.url), 'utf8');
+if (/SWEEP_BAT_LOG/.test(pioIni)) crFail.push('platformio.ini sets SWEEP_BAT_LOG -- the bench battery log would ship');
 if (/SWEEP_CRASH_TEST/.test(pioIni)) crFail.push('platformio.ini sets SWEEP_CRASH_TEST -- the crash hook would ship');
 if (!/crashBreadcrumbTick\(/.test(wwSrc)) crFail.push('the 1 Hz task never updates the breadcrumb');
 // The C5's one saved frame lands in panic_abort on an abort() (bt.c:562 is one),

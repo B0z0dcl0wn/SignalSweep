@@ -202,6 +202,9 @@ void triggerCategoryAlert(AlertCategory cat);
  * count, no log -- the caller (detector 1 Hz task) owns every gate.
  */
 bool triggerReminderChirp(AlertCategory cat);
+
+/** @brief Low-battery sound + one red pixel. False = something else was playing; try again. */
+bool triggerLowBattery();
 void setRemind(bool on);   // persisted, sweep-bz/remind, default on
 bool getRemind();
 

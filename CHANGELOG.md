@@ -4,6 +4,39 @@ All notable changes to SignalSweep are recorded here.
 
 ## [Unreleased]
 
+### Added -- Battery gauge for a C5 with a cell fitted
+
+- The XIAO C5 has its own battery divider (GPIO6, switched by GPIO26), so a
+  unit with a LiPo can report its charge with no added parts. The push carries
+  `bat` (percent, 5 % steps), `bat_min` (minutes left, once 15 minutes of use
+  show a trend) and `bat_usb` (a computer is attached; a wall charger cannot
+  be detected). The app shows it in the header (in place of uptime) and under Settings > Radios.
+- Off by default and saved: `CMD:BAT:ON` / `CMD:BAT:OFF`. With no cell a
+  bare C5 on USB reads a steady 3.99 V on the battery pads (measured
+  2026-12-20), the same as a cell at about 80 %, so guessing would show a
+  USB-only unit a battery it does not have.
+- On a computer the app says "charging" instead of a percentage: the charger
+  lifts the cell's voltage, and a resting-cell curve then reads high (a
+  charging cell showed 75 % within the first half hour).
+- Warns once at 15 % and once at 5 %: three falling notes and one red pixel
+  blinking. It obeys the mute and is not an alert, so it never counts or logs.
+  It is not the BOOT-hold warning tone, which means factory reset.
+- The percentage curve is measured: one 500 mAh cell ran a C5 detector for
+  5 h 25 m from full to the cell's cut-off (~2.7 V), and each 10 % is a tenth
+  of that runtime. 0 % is 3.0 V, about five minutes before it dies. A full cell
+  rests at 4.06-4.09 V, so a generic curve's 4.15 V top never reached 100 %.
+  The C5 charged it in about 2 h 10 m. `-DSWEEP_BAT_LOG` (bench only) records
+  a rundown to redo it for another cell; the self-test keeps it out of the ini.
+  The gauge rules are host-tested in `firmware/test/battery_test.cpp`.
+- The XIAO S3 connects no pin to its battery pads, so it reports nothing.
+- A battery is a do-it-yourself option, not a product: no carrier or case
+  change, no cell in the kit. The C5's battery pads are small, and a hand
+  soldered pigtail on the test unit came off with one tug.
+- A cell that has come loose reads the same 3.99 V as a bare board, which
+  looks like a battery stuck at 90 % that never charges. If the charge light
+  stays off and the reading never moves, check the solder joints.
+- Pushes measured with battery mode on: 60 in 60 s.
+
 ### Added -- Invoxia GPS trackers, and three smaller fixes from the 2026-11-30 scan (signatures v27)
 
 - Invoxia's cellular GPS trackers (sold for cars and bikes) send no Find My
