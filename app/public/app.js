@@ -2289,6 +2289,22 @@
         let bootAt = null;
         let alertCount = null;
 
+        // Battery (C5 in battery mode only). Painted from the push; absent = none.
+        let bat = null, batMv = null, batFit = false;
+        function setBatUi(b) {
+            bat = b;
+            const row = document.getElementById('bat-row');
+            if (!row) return;
+            row.hidden = !batFit && !bat;
+            const left = !bat ? 'reading'
+                : bat.usb ? 'charging'
+                : typeof bat.min === 'number' ? 'about ' + fmtUptime(Math.round(bat.min / 5) * 300) + ' left'
+                : 'estimating time left';
+            // On USB the charger lifts the voltage, so a % would read high: say charging.
+            document.getElementById('bat-status').textContent =
+                (bat && !bat.usb ? bat.pct + '% · ' : '') + left + (batMv ? ' · ' + (batMv / 1000).toFixed(2) + ' V at connect' : '');
+        }
+
         // The header's connection bar button. It is a labelled button, not a
         // tappable name: a glyph on the name line was a control nobody would
         // find. Disconnecting asks first, since it sits under a thumb.
@@ -2331,7 +2347,10 @@
             // Both are how you prove the headless path worked, so they stay on
             // Sweep; they just no longer need a card to say it.
             const bits = [];
-            if (bootAt !== null) bits.push(fmtUptime(Math.max(0, Math.floor((Date.now() - bootAt) / 1000))));
+            // On battery the charge takes the uptime's place: all three left the
+            // board's name four letters wide on a phone.
+            if (bat) bits.push(bat.usb ? 'charging' : 'bat ' + bat.pct + '%');
+            else if (bootAt !== null) bits.push(fmtUptime(Math.max(0, Math.floor((Date.now() - bootAt) / 1000))));
             if (alertCount !== null) bits.push(alertCount + (alertCount === 1 ? ' alert' : ' alerts'));
             const st = document.getElementById('hdr-stats');
             if (st) st.textContent = bits.length ? ' · ' + bits.join(' · ') : '';
@@ -3538,6 +3557,9 @@
             if (typeof cfg.uptime === 'number') bootAt = Date.now() - cfg.uptime * 1000;
             setClockUi(cfg.epoch);
             setSdUi(cfg.sd, cfg.sd_free);
+            batFit = !!cfg.bat_fit;
+            batMv = typeof cfg.bat_mv === 'number' ? cfg.bat_mv : null;
+            setBatUi(batFit ? bat : null);
             // F2 pairing hole: if the {time} push queued ahead of this CFG
             // request was dropped (a USB-open reset can land between the two),
             // the reply still arrives and stops the retry loop above with the
@@ -4273,6 +4295,8 @@
             const devLog = !!data.log;
             if (devLog !== deviceLog && Date.now() > logPendingUntil) setLogUi(devLog);
             if (typeof data.alerts === 'number') alertCount = data.alerts;
+            setBatUi(typeof data.bat === 'number'
+                ? { pct: data.bat, usb: !!data.bat_usb, min: data.bat_min } : null);
             // Every push, so uptime ticks with no timer of its own.
             renderStatusStrip();
         }
@@ -5058,6 +5082,7 @@
                 setBeepUi(null);
                 setSigUi(null);
                 devName = ''; bootAt = null; alertCount = null;
+                batFit = false; batMv = null; setBatUi(null);
                 const clk = document.getElementById('cfg-clock');
                 if (clk) clk.textContent = 'Not connected';
                 sdState = null; sdFree = null;

@@ -12,6 +12,7 @@
 #include <LittleFS.h>
 #include "alert_log.h"
 #include "sd_store.h"
+#include "battery.h"
 #include "crash_report.h"
 #if CONFIG_IDF_TARGET_ESP32C5
 #include <esp_task_wdt.h>
@@ -65,6 +66,8 @@ void setup() {
     // log's ordering key monotonic across power cycles, and derives the ring's
     // write head from the data rather than from a stored pointer.
     alertLogInit();
+
+    batteryInit();   // after nvs_flash_init(): reads the saved switch
 
     // Optional microSD card (sd_store.h). No card = no change anywhere.
     sdProbe();
@@ -176,6 +179,8 @@ void loop() {
     // so it can't restart the detector from inside; it flags this instead.
     captureTick();
 
+    batteryTick();
+
     // USB host session, chirped like the BLE link. A plugged-in cable is not a
     // connection: the USB-Serial-JTAG stack's idea of "connected" is a host
     // sending SOFs (i.e. merely plugged in), and nothing reports the port being
@@ -204,6 +209,10 @@ void loop() {
         } else if (cmd == "CMD:HOST:BYE") {
             if (serialHost) { playDisconnectionChirp(); Serial.println("[USB] host closed"); }
             serialHost = false;
+#ifdef SWEEP_BAT_LOG
+        } else if (cmd == "CMD:BAT:LOG") {
+            batteryLogDump();
+#endif
 #ifdef SWEEP_CRASH_TEST
         } else if (cmd == "CMD:CRASH") {
             sweepCrashTest();

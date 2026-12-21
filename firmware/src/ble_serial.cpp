@@ -8,6 +8,7 @@
 #include "alert_log.h"
 #include "host_time.h"
 #include "sd_store.h"
+#include "battery.h"
 #include "mbedtls/base64.h"
 #include "mode_capture.h"
 #include "crash_report.h"
@@ -273,6 +274,11 @@ String getBleConfigJson() {
     // Optional microSD (sd_store.h): 0 none, 1 ok, 2 error, 3 full; free in MB.
     doc["sd"] = sdState();
     doc["sd_free"] = sdFreeMB();
+#if CONFIG_IDF_TARGET_ESP32C5
+    // Battery (battery.h). bat_mv is the raw reading whatever the switch says.
+    doc["bat_fit"] = batteryFitted();
+    doc["bat_mv"] = batteryMv();
+#endif
     // Per-device Ignore list, device-owned: the app paints only from this.
     // getIgnoreJson() adds the "ignore" key itself, and only on success -- a
     // timed-out lock must leave it absent, never an authoritative empty list.
@@ -1034,6 +1040,9 @@ void processIncomingCommand(const String& rawCommand) {
             sendConfigReply();
         } else if (rawStr == "CMD:ATTACK:OFF") {
             setAttackDetect(false);
+            sendConfigReply();
+        } else if (rawStr == "CMD:BAT:ON" || rawStr == "CMD:BAT:OFF") {
+            setBatteryFitted(rawStr == "CMD:BAT:ON");
             sendConfigReply();
         } else if (rawStr == "CMD:RXONLY:ON") {
             setRxOnly(true, true);

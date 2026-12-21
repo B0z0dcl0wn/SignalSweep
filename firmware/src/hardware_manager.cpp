@@ -161,6 +161,11 @@ static uint32_t remindStart = 0;
 static const uint16_t REMIND_FREQ[] = {1200, 900, 1800, 2000, 800, 2400};   // by AlertCategory
 static const uint8_t REMIND_RGB[][3] = {{255, 0, 0}, {255, 70, 0}, {0, 60, 255},
                                         {255, 0, 200}, {255, 165, 0}, {0, 220, 255}};
+// Low battery: three falling notes and one red pixel blinking, an empty gauge.
+// Not triggerWarning(): that sound means "you are holding factory reset".
+#define LOWBAT_MS 1500
+static bool lowBatActive = false;
+static uint32_t lowBatStart = 0;
 static_assert(sizeof(REMIND_FREQ) / sizeof(REMIND_FREQ[0]) == ALERT_COUNT, "one note per category");
 static_assert(sizeof(REMIND_RGB) / sizeof(REMIND_RGB[0]) == ALERT_COUNT, "one colour per category");
 
@@ -584,6 +589,9 @@ static void HardwareManagerTask(void *pvParameters) {
                 strip.fill(dim(strip.Color(c[0], c[1], c[2]),
                                0.6f * (1 - (now - remindStart) / (float)REMIND_GLOW_MS)));
                 drawn = true;
+            } else if (lowBatActive && now - lowBatStart < LOWBAT_MS) {
+                if ((now - lowBatStart) % 500 < 250) strip.setPixelColor(0, strip.Color(255, 0, 0));
+                drawn = true;
             } else if (geigerLocked) {
                 animCat = -1;
                 drawHuntMeter(geigerRssi);
@@ -1005,6 +1013,24 @@ bool triggerReminderChirp(AlertCategory cat) {
         jinglePlaying = true;   // the player honours the mute and theme pitch
         remindCat = cat;
         remindStart = millis();
+    }
+    xSemaphoreGive(hwMutex);
+    return ok;
+}
+
+bool triggerLowBattery() {
+    if (hwMutex == NULL || xSemaphoreTake(hwMutex, pdMS_TO_TICKS(10)) != pdTRUE) return false;
+    bool ok = !jinglePlaying && !alarmActive;
+    if (ok) {
+        jingleIndex = 0;
+        noteStartTime = 0;
+        activeJingle[0] = {1000, 180};
+        activeJingle[1] = {700, 180};
+        activeJingle[2] = {450, 350};
+        jingleLength = 3;
+        jinglePlaying = true;   // the player honours the mute
+        lowBatActive = true;
+        lowBatStart = millis();
     }
     xSemaphoreGive(hwMutex);
     return ok;
