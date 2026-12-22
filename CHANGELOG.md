@@ -4,6 +4,39 @@ All notable changes to SignalSweep are recorded here.
 
 ## [Unreleased]
 
+### Changed -- Record asks once what to pin, then never interrupts
+
+- Record used to ask about every matched device with a four-button popup, which
+  nobody can read while driving. Tapping Record now opens one popup: it says the
+  phone will save GPS location and time, that the pins together are a trail
+  anyone who gets into the phone (police included) could use, and lists five
+  toggles: ALPR / cameras, body cams & smart glasses, drones, trackers, hacking &
+  police gear. Turning them all off records without GPS. It asks every time and
+  remembers the last choices.
+- ALPR and body cams start on. Trackers start off: they were 14 of 16 pins on
+  a 20-minute drive, nearly all strangers' tags.
+- The toggles choose what the phone pins. The board's own log still holds every
+  alert, never a location, and detection and beeps are unchanged.
+- Nothing pops up while recording. A match without a fix good to 50 m is counted
+  ("2 not pinned"), not asked about, and a sighting can no longer open
+  Android's location settings mid-drive. Stop ends the consent: a fix still on
+  its way when you tap Stop is thrown away.
+- Gone: the per-device prompt, its "always" and "stop asking" answers and their
+  undo chips, and the separate "Ask to pin" switch.
+
+### Added -- Read the alert log in the app
+
+- Settings > Recording > View log: Last hour, This drive (since the board
+  powered on) or Everything. Totals per category (tap one to filter), then one
+  row per device: rule, maker, address, last heard, times heard, strongest
+  signal. Tap a row for each time. The same list appears when a recording stops.
+- Last hour and This drive fetch only their part of the log. Last hour follows a
+  board through restarts; alerts from a start nobody dated are listed under Time
+  unknown instead of being given a time.
+- Viewing writes no file, and the list goes when the board disconnects.
+- In a browser, saving the log now downloads it. It used to say "Saved to
+  Documents" while the file went into hidden browser storage.
+
 ### Added -- Battery gauge for a C5 with a cell fitted
 
 - The XIAO C5 has its own battery divider (GPIO6, switched by GPIO26), so a

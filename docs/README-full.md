@@ -101,7 +101,8 @@ mode that matters is *it quietly recorded where you have been*.
   breadcrumb trail, no map tile cache.
 - **No passive location tracking.** Geolocation is a one-shot `getFix()` on a
   path you explicitly consent to — never a background `watchPosition`.
-- **One persisted secret, opt in.** Location pins you confirm per device, stored
+- **One persisted secret, opt in.** Location pins, taken only while you record and
+  only for the categories you pick when you start, stored
   in the app's private storage, which Android encrypts under your lock screen;
   app backup is off, so they never ride a cloud backup. Recording defaults to
   off. (The old PIN was dropped in 0.14.0: once the blob left the phone, a GPU
@@ -175,8 +176,8 @@ briefly shows the boot banner.
 ### Privacy
 
 See [Threat model](#threat-model) above. Short version: no history, no passive
-location tracking, and the only thing ever written to disk is location pins you
-explicitly confirm, in app-private storage behind your phone's lock screen.
+location tracking, and the only location ever written to disk is pins for the
+categories you pick when you start a recording, in app-private storage behind your phone's lock screen.
 
 ---
 
