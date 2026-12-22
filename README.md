@@ -71,6 +71,10 @@ plugged in (C5 or S3) and flashes the matching image. The app runs on the same
 site at [`/app/`](https://flash.signalsweep.net/app/) and talks to the
 board over Bluetooth, so a laptop needs nothing but the browser.
 
+**Board not in the list?** Check the cable first. Some USB-C cables only charge:
+the board lights up, but the computer never sees it. Windows should play a sound
+when you plug it in. No sound? Try another cable.
+
 ### The script: board and Android phone
 
 ```bash

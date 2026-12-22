@@ -37,6 +37,11 @@ All notable changes to SignalSweep are recorded here.
 - In a browser, saving the log now downloads it. It used to say "Saved to
   Documents" while the file went into hidden browser storage.
 
+### Docs -- Check the cable first
+
+- The README and the flasher page say what a charge-only USB cable looks like:
+  the board lights up, the computer never sees it, and Windows plays no sound.
+
 ### Added -- Battery gauge for a C5 with a cell fitted
 
 - The XIAO C5 has its own battery divider (GPIO6, switched by GPIO26), so a
