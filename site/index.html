@@ -86,6 +86,10 @@
   <p class="sub">No Python, no PlatformIO, no drivers. Plug a XIAO ESP32-C5 or
   ESP32-S3 in with a data-capable USB-C cable. The flasher works out which
   one it is.</p>
+  <p class="sub"><strong>Board not in the list?</strong> Check the cable first.
+  Some only charge and carry no data, so the board lights up but the computer
+  never sees it. Windows should play a sound when you plug the board in. No sound?
+  Try another cable.</p>
   <esp-web-install-button manifest="manifest.json">
     <button slot="activate" class="btn">Connect &amp; flash</button>
     <span slot="unsupported">Your browser can't do this. Use desktop Chrome, Edge or Opera.</span>
@@ -182,8 +186,8 @@
   </ul>
   <p>It keeps <strong>no trail</strong>. The app shows what's here right now and
   forgets it on disconnect. Vendor names are looked up offline, so no MAC leaves
-  your phone. The one location it ever keeps is a pin you say yes to, one device at
-  a time, kept in the app's private storage behind your phone's lock screen and
+  your phone. The one location it ever keeps is a pin where something matched,
+  only while you record and only for the categories you pick, kept in the app's private storage behind your phone's lock screen and
   never in a cloud backup.</p>
   <p>Receive-only stops it advertising <code>SignalSweep</code> to every scanner in
   range, including the hardware it is hunting. It keeps listening and beeping.</p>

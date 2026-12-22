@@ -5,9 +5,10 @@
         //
         // Opsec first: this app keeps NO passive trail. It shows what the device
         // is hearing RIGHT NOW and forgets it on close. The only thing that ever
-        // persists to disk is (a) tiny UI preferences and (b) location pins you
-        // deliberately, per-device, consent to record — and those are stored
-        // ONLY as AES-GCM ciphertext behind a PIN. A found phone reveals nothing.
+        // persists to disk is (a) tiny UI preferences and (b) what you choose to
+        // save: finds, labels, and the location pins a recording takes for the
+        // categories you ticked when you started it. All of it stays in the
+        // app's private storage.
 
         const NUS_SERVICE_UUID = '6e400001-b5a3-f393-e0a9-e50e24dcca9e';
         const NUS_RX_UUID      = '6e400002-b5a3-f393-e0a9-e50e24dcca9e';
@@ -332,7 +333,7 @@
                     ridStatus: t.rid_status, euCat: t.eu_cat, euClass: t.eu_class,
                     opLoc: t.op_loc
                 };
-                maybeOfferRecord(liveMatches[t.mac]);
+                maybePin(liveMatches[t.mac]);
             }
         }
 
@@ -342,8 +343,8 @@
         // cannot make it miss anything. Tabs are VIEW ONLY (2026-10-14): they
         // used to send a preset beep mask and set the pin filter too, which was
         // invisible -- tapping Everything quietly turned trackers back on mid
-        // drive. Settings > Alerts is the only beep control; the "stop asking"
-        // chips (pinMute) the only pin filter.
+        // drive. Settings > Alerts is the only beep control; the Record popup's
+        // toggles (recCats) the only pin filter.
         let lens = 'all';
         let viewMode = 'list';   // 'list' | 'map'
 
@@ -438,10 +439,15 @@
             if (t) { showTab(t.dataset.tab); return; }
             const si = e.target.closest('#set-index .set-idx');
             if (si) { showSetting(si.dataset.set); return; }
-            const um = e.target.closest('[data-unmute]');
-            if (um) unmuteCat(um.dataset.unmute);
-            const ua = e.target.closest('[data-unauto]');
-            if (ua) unautoCat(ua.dataset.unauto);
+            const rc = e.target.closest('[data-reccat]');
+            if (rc) { toggleRecCat(rc.dataset.reccat); return; }
+            const lc = e.target.closest('[data-logcat]');
+            if (lc && logView) {
+                const k = Number(lc.dataset.logcat);
+                logView.cat = logView.cat === k ? null : k;
+                paintLogView();
+                return;
+            }
             const ui = e.target.closest('[data-unignore]');
             if (ui) sendCommand({ unignore: ui.dataset.unignore });
         });
@@ -2157,22 +2163,19 @@
         // =====================================================================
         //  Opt-in, consented location pins (evidence you choose).
         // =====================================================================
-        // Default OFF. When ON and a known device is detected, we ask once per
-        // device whether to drop a pin. A yes captures ONE location fix (never a
-        // continuous track). Pins, finds and device labels live in the app's
+        // Pins are written only while a recording runs, only for the categories
+        // ticked in its start popup. Each is ONE location fix for one matched
+        // device (never a continuous track). Pins, finds and device labels live in the app's
         // private storage, guarded by the phone's lock screen (2026-12-02: the
         // old 4-digit PIN fell to one GPU in seconds once the blob was off the
         // phone, so it was a prompt, not protection). Backup is off in the
         // manifest so this never rides a cloud backup.
-        const RECORD_PREF_KEY  = 'recordEnabled';
         const STORE_KEY        = 'pinStoreV3';
         const LEGACY_STORE_KEY = 'pinStoreV1';   // the old AES blob; read only by migrateLegacyStore
-        let recordEnabled = false;
         let pinsCache = [];            // location pins
         let findsCache = [];           // investigation "finds" (Survey tab)
         let labelsCache = {};          // upper-case MAC -> {name, icon}
-        const handledMacs = new Set(); // asked-or-recorded this session (no re-prompt)
-        let consentQueue = [];         // pending {match}
+        const handledMacs = new Set(); // already pinned (or skipped) in this recording
 
         // Chunked: spreading a whole photo into fromCharCode overflows the call
         // stack from ~0.5 MB up, which silently lost every logged photo.
@@ -2369,7 +2372,9 @@
         }
 
         // One-shot location (never watchPosition — no passive trail).
-        function getFix() {
+        // quiet = a sighting mid-recording: never a toast or a jump to Android's
+        // location settings while driving. The header's GPS readout still says.
+        function getFix(quiet) {
             return new Promise((resolve, reject) => {
                 const ok = (pos) => resolve({
                     lat: pos.coords.latitude, lng: pos.coords.longitude,
@@ -2400,8 +2405,10 @@
                                     .then(done, failed);
                             }
                             setGpsState('sysoff');
-                            showToast('Location is off. Turn it on, then try again.', 'alert');
-                            window.BleClient.openLocationSettings().catch(() => {});
+                            if (!quiet) {
+                                showToast('Location is off. Turn it on, then try again.', 'alert');
+                                window.BleClient.openLocationSettings().catch(() => {});
+                            }
                             reject(new Error('Location is off'));
                         });
                 } else if (navigator.geolocation) {
@@ -2413,236 +2420,93 @@
             });
         }
 
-        // ---- Consent flow ----
-        function toggleRecording() {
-            recordEnabled = !recordEnabled;
-            try { localStorage.setItem(RECORD_PREF_KEY, recordEnabled ? '1' : '0'); } catch (e) {}
-            paintRecord();
-            showToast(recordEnabled ? 'Will ask to pin each match' : 'Not asking to pin', 'pin');
+        // ---- What a recording pins ----
+        // Asked once, in the popup Record opens, never per device (2026-12-21:
+        // a four-button prompt per match could not be read while driving).
+        // Names are fixed per key, never cat.label: 'other' labels itself with
+        // whatever vendor string tripped it. A "Following you" row is a tracker.
+        const REC_CATS = [['alpr', 'ALPR / cameras'], ['bodycam', 'Body cams & smart glasses'], ['drone', 'Drones'],
+                          ['tracker', 'Trackers'],
+                          // The catch-all, named for what scores high enough to pin.
+                          ['other', 'Hacking & police gear', 'Flipper, Pineapple, police radar, rules you added']];
+        const REC_CATS_KEY = 'recCats';
+        // Trackers start off: 14 of 16 pins on the 2026-12-07 drive were
+        // strangers' tags, and every pin is one more point on the trail.
+        let recCats = new Set(['alpr', 'bodycam']);
+        try {
+            const saved = JSON.parse(localStorage.getItem(REC_CATS_KEY));
+            if (Array.isArray(saved)) recCats = new Set(saved.filter(k => REC_CATS.some(c => c[0] === k)));
+            // The per-device prompt's leftovers.
+            ['pinMute', 'pinAuto', 'recordEnabled'].forEach(k => localStorage.removeItem(k));
+        } catch (e) {}
+
+        function paintRecCats() {
+            const el = document.getElementById('rec-cats');
+            if (!el) return;
+            el.innerHTML = REC_CATS.map(function (c) {
+                const on = recCats.has(c[0]);
+                return '<button class="snd-row" role="switch" aria-checked="' + on + '" data-reccat="' + c[0] + '"><span class="snd-label">'
+                     + esc(c[1]) + (c[2] ? '<em>' + esc(c[2]) + '</em>' : '') + '</span><span class="set-toggle snd-state ' + (on ? 'on' : 'off') + '">'
+                     + (on ? 'On' : 'Off') + '</span></button>';
+            }).join('');
+        }
+        function toggleRecCat(key) {
+            if (recCats.has(key)) recCats.delete(key); else recCats.add(key);
+            try { localStorage.setItem(REC_CATS_KEY, JSON.stringify([...recCats])); } catch (e) {}
+            paintRecCats();
         }
 
-        // The switch lives in Settings > Recording. While a recording is
-        // running the Record bar on Sweep is what says the prompt is armed.
-        function paintRecord() {
-            const btn = document.getElementById('btn-record');
-            if (btn) {
-                btn.classList.toggle('on', recordEnabled);
-                btn.classList.toggle('off', !recordEnabled);
-                btn.textContent = recordEnabled ? 'On' : 'Off';
-            }
-            paintPinMute();
-        }
-
-        // Categories the pin prompt must stop asking about -- the only pin
-        // filter (band tabs are view only). The names are
-        // fixed per key, never taken from cat.label -- 'other' labels itself
-        // with whatever vendor string tripped it ("Hacking gear"), and a button
-        // reading "stop asking about Hacking gear" would quietly mute every
-        // other unrecognised category too.
-        const PIN_MUTE_NAME = {
-            alpr: 'ALPR / cameras', bodycam: 'body cams', drone: 'drones',
-            tracker: 'trackers', other: 'other matches', none: 'unmatched devices'
-        };
-        let pinMute = new Set();
-        try { pinMute = new Set(JSON.parse(localStorage.getItem('pinMute') || '[]')); } catch (e) {}
-        function savePinMute() {
-            try { localStorage.setItem('pinMute', JSON.stringify([...pinMute])); } catch (e) {}
-            try { localStorage.setItem('pinAuto', JSON.stringify([...pinAuto])); } catch (e) {}
-            paintPinMute();
-        }
-        // Categories pinned without asking ("Yes, always for trackers"). The
-        // opposite of pinMute; a category is in one or neither. Auto-pinning
-        // needs the store unlocked -- Record asks for the PIN up front -- and a
-        // tight fix; otherwise the normal prompt asks. Nothing is held in clear.
-        let pinAuto = new Set();
-        try { pinAuto = new Set(JSON.parse(localStorage.getItem('pinAuto') || '[]')); } catch (e) {}
-
-        // The fix is taken when the device is FIRST SEEN, not when you answer:
-        // at driving speed a pin taken after the tap lands a block past the
-        // camera. One-shot (getFix, never watchPosition), shared for 10 s so a
-        // burst of matches is one request, and held only on the queued prompt:
-        // a No, or a disconnect, drops it.
+        // The fix is taken when the device is FIRST SEEN. One-shot (getFix,
+        // never watchPosition), shared for 10 s so a burst of matches is one
+        // request; a disconnect drops it.
         let sightFix = null, sightFixAt = 0;
         function sightingFix() {
             if (!sightFix || Date.now() - sightFixAt > 10000) {
                 sightFixAt = Date.now();
-                sightFix = getFix().catch(() => null);
+                sightFix = getFix(true).catch(() => null);
             }
             return sightFix;
         }
-        function dropSightingFixes() {
-            sightFix = null;
-            consentQueue.forEach(m => { m.fixP = null; });
-        }
+        function dropSightingFixes() { sightFix = null; }
 
-        async function autoPin(m) {
-            const fix = await m.fixP;
-            if (fix && fix.acc <= FIX_ACCURACY_MAX_M) { await writePin(m, fix, true); return; }
-            // No fix or a vague one: ask instead.
-            consentQueue.push(m);
-            if (consentQueue.length === 1) showNextConsent();
-        }
-
-        function maybeOfferRecord(match) {
-            if (!recordEnabled) return;
-            // With the filter off the device reports everything it hears, and
-            // without this the app would ask permission to pin every phone on
-            // the street. Pins are for things that actually matched.
-            // Weak hints and label-only rows ("Apple: iPhone") never ask: one
-            // filter-off drive with "always" tapped pinned 4,635 passers-by.
+        async function maybePin(match) {
+            const sess = logSession;
+            if (!sess || !Array.isArray(sess.cats)) return;
+            // Pins are for things that actually matched. Weak hints and
+            // label-only rows ("Apple: iPhone") never pin: one filter-off drive
+            // pinned 4,635 passers-by.
             const band = bandOf(match);
             if (band === 'none' || band === 'weak') return;
             // Only what clears the board's beep line (CONF_ALERT_MIN): the phone
             // must never claim more than the buzzer does. A list-only 60 (the
             // Flock wildcard probe, a Find My device) is shown, never pinned.
             if (!(match.confidence >= 70)) return;
-            // Before handledMacs, so a device the filter skipped is still
-            // offered if the filter widens later.
-            // Before handledMacs for the same reason: un-muting a category must
-            // bring its devices back, not skip them for the rest of the session.
-            if (pinMute.has(categoryOf(match.type || match.rule).key)) return;
+            const key = categoryOf(match.type || match.rule).key;
+            if (sess.cats.indexOf(key) < 0) return;
             // A sentinel row has no place to pin, and while a tag flood is live
-            // every fake tag would be a prompt, so none for trackers. Before
-            // handledMacs, so a real tag is still offered once the flood ends.
-            // ponytail: mutes every tracker type, not just the flooded one; the
+            // every fake tag would be a pin, so none for trackers. Before
+            // handledMacs, so a real tag still counts once the flood ends.
+            // ponytail: covers every tracker type, not just the flooded one; the
             // fakes' rows don't say which network they belong to.
             if (/\s/.test(String(match.mac))) return;
-            if (categoryOf(match.type || match.rule).key === 'tracker' &&
+            if (key === 'tracker' &&
                 Object.values(liveMatches).some(function (m) {
                     return /^Tag flood:/.test(m.mac) && Date.now() - m.ts < LIVE_STALE_MS;
                 })) return;
             if (handledMacs.has(match.mac)) return;
             handledMacs.add(match.mac);
-            // A copy: the fix must not ride the live row (liveMatches).
-            const m = Object.assign({}, match, { fixP: sightingFix() });
-            if (pinAuto.has(categoryOf(match.type || match.rule).key)) { autoPin(m); return; }
-            consentQueue.push(m);
-            if (consentQueue.length === 1) showNextConsent();
+            const m = Object.assign({}, match);   // the row moves on while the fix comes in
+            const fix = await sightingFix();
+            // Stopped (or the link dropped) while the fix was coming: consent
+            // ended with the recording, so nothing is saved.
+            // Un-marked, so a blip that resumes the recording can still pin it.
+            if (logSession !== sess) { handledMacs.delete(match.mac); return; }
+            if (fix && fix.acc <= FIX_ACCURACY_MAX_M) { await writePin(m, fix); return; }
+            sess.skipped = (sess.skipped || 0) + 1;
+            paintLogSession();
         }
 
-        function showNextConsent() {
-            const m = consentQueue[0];
-            if (!m) return;
-            // Called from inside the ingest loop, so a missing element must not
-            // throw: that would abandon the rest of the telemetry batch and
-            // leave the live list half-populated.
-            const textEl = document.getElementById('consent-text');
-            if (!textEl) return;
-            const cat = catOf(m);
-            textEl.innerHTML =
-                'Record <strong style="color:' + cat.color + '">' + esc(cat.label) + '</strong> here?<br>' +
-                '<span style="color:var(--text-muted); font-size:0.85rem">' + esc(m.name || m.rule || m.mac) + '</span>';
-            // The third answer names the category it silences: "don't ask again"
-            // with no noun is the kind of button people stop trusting. Same key
-            // maybeOfferRecord() tests.
-            const mb = document.getElementById('consent-mute');
-            if (mb) {
-                mb.dataset.cat = cat.key;
-                mb.textContent = 'No — and stop asking about ' + (PIN_MUTE_NAME[cat.key] || 'these');
-            }
-            const ab = document.getElementById('consent-auto');
-            if (ab) {
-                ab.dataset.cat = cat.key;
-                ab.textContent = 'Yes — always for ' + (PIN_MUTE_NAME[cat.key] || 'these');
-            }
-            const modal = document.getElementById('consent-modal');
-            if (modal) modal.classList.add('active');
-        }
-
-        // Yes for this one and every later one of its kind. Queued devices of
-        // the same kind are pinned too once the store is open.
-        async function consentAutoCat() {
-            const key = document.getElementById('consent-auto').dataset.cat;
-            if (!key) return;
-            pinAuto.add(key); pinMute.delete(key);
-            savePinMute();
-            showToast('Pinning ' + (PIN_MUTE_NAME[key] || 'these') + ' without asking — undo in Settings › Recording', 'pin');
-            await consentYes();
-        }
-
-        // Answering for the whole category drops every queued device of that
-        // kind too, or you would tap through the rest of the backlog you just
-        // said you did not want.
-        function consentMuteCat() {
-            const btn = document.getElementById('consent-mute');
-            const key = btn && btn.dataset.cat;
-            if (!key) return;
-            pinMute.add(key); pinAuto.delete(key);
-            savePinMute();
-            document.getElementById('consent-modal').classList.remove('active');
-            consentQueue = consentQueue.filter(
-                m => catOf(m).key !== key);
-            showToast('Not asking about ' + (PIN_MUTE_NAME[key] || 'these')
-                      + ' — undo in Settings › Recording', 'bell-off');
-            if (consentQueue.length) setTimeout(showNextConsent, 300);
-        }
-
-        // The undo, in Settings > Recording. A mute made in one tap in the field
-        // has to be visible somewhere, or it becomes a prompt that mysteriously
-        // stopped working weeks later.
-        function paintPinMute() {
-            const row = document.getElementById('pin-mute-row');
-            const list = document.getElementById('pin-mute-list');
-            if (!row || !list) return;
-            row.hidden = pinMute.size === 0;
-            list.innerHTML = [...pinMute].map(k =>
-                '<button class="ctrl-btn" data-unmute="' + esc(k) + '">'
-                + esc(PIN_MUTE_NAME[k] || k) + ' ✕</button>').join('');
-            const arow = document.getElementById('pin-auto-row');
-            const alist = document.getElementById('pin-auto-list');
-            if (!arow || !alist) return;
-            arow.hidden = pinAuto.size === 0;
-            alist.innerHTML = [...pinAuto].map(k =>
-                '<button class="ctrl-btn" data-unauto="' + esc(k) + '">'
-                + esc(PIN_MUTE_NAME[k] || k) + ' ✕</button>').join('');
-        }
-        function unautoCat(key) {
-            pinAuto.delete(key);
-            savePinMute();
-            showToast('Asking before pinning ' + (PIN_MUTE_NAME[key] || key) + ' again', 'pin');
-        }
-        function unmuteCat(key) {
-            pinMute.delete(key);
-            savePinMute();
-            showToast('Asking about ' + (PIN_MUTE_NAME[key] || key) + ' again', 'bell');
-        }
-
-        function consentDismiss() {
-            document.getElementById('consent-modal').classList.remove('active');
-            consentQueue.shift();
-            if (consentQueue.length) setTimeout(showNextConsent, 300);
-        }
-
-        async function consentYes() {
-            const m = consentQueue[0];
-            const cm = document.getElementById('consent-modal');
-            if (cm) cm.classList.remove('active');
-            try {
-                // The fix from when it was seen; a fresh one only if that failed
-                // or a disconnect dropped it.
-                const fix = (m && await m.fixP) || await getFix();
-                if (fix.acc > FIX_ACCURACY_MAX_M && !confirm(
-                        'This fix is only accurate to about ' + Math.round(fix.acc) +
-                        ' m, so the pin could land on the wrong block. Save it anyway?')) {
-                    showToast('Pin not saved', '✕');
-                    consentQueue.shift();
-                    if (consentQueue.length) setTimeout(showNextConsent, 300);
-                    return;
-                }
-                await writePin(m, fix);
-            } catch (e) {
-                showToast('No GPS fix — pin not saved', '✕');
-            }
-            consentQueue.shift();
-            // Same-kind devices queued behind a "Yes, always" go now.
-            while (consentQueue.length &&
-                   pinAuto.has(categoryOf(consentQueue[0].type || consentQueue[0].rule).key)) {
-                autoPin(consentQueue.shift());
-            }
-            if (consentQueue.length) setTimeout(showNextConsent, 300);
-        }
-
-        async function writePin(m, fix, auto) {
+        async function writePin(m, fix) {
             const cat = catOf(m);
             pinsCache.push({
                 mac: m.mac, category: cat.label, rule: m.rule || '', name: m.name || '',
@@ -2650,7 +2514,7 @@
             });
             await savePins();
             paintLogSession();
-            showToast((auto ? 'Auto-pinned ' + cat.label + ' (' : 'Pin saved (') + pinsCache.length + ' total)', 'pin');
+            showToast('Pinned ' + cat.label + ' (' + pinsCache.length + ' total)', 'pin');
         }
 
         // ---- Convert the old PIN store (one time) ----
@@ -3878,7 +3742,7 @@
             if (!read) return;
             if (!live) {
                 read.textContent = connectionType
-                    ? 'Log what the board beeps at, and pin what it matches.'
+                    ? 'Log what the board beeps at, and pin what you choose.'
                     : 'Connect the board to record an outing.';
                 return;
             }
@@ -3894,9 +3758,11 @@
             const bits = [el];
             if (alerts !== null) bits.push(alerts + (alerts === 1 ? ' alert' : ' alerts'));
             if (pins) bits.push(pins + (pins === 1 ? ' pin' : ' pins'));
-            const muted = [...pinMute].map(k => PIN_MUTE_NAME[k] || k);
-            read.textContent = bits.join(' · ') + ' — pinning ' +
-                (muted.length ? 'all but ' + muted.join(', ') : 'everything');
+            if (logSession.skipped) bits.push(logSession.skipped + ' not pinned (no good GPS fix)');
+            const cats = logSession.cats || [];
+            read.textContent = bits.join(' · ') + ' — ' + (!cats.length ? 'no location saved'
+                : 'pinning ' + (cats.length === REC_CATS.length ? 'everything'
+                    : REC_CATS.filter(c => cats.indexOf(c[0]) >= 0).map(c => c[1]).join(', ')));
         }
 
         function toggleAlertLog() {
@@ -3912,15 +3778,31 @@
         function toggleLogSession() {
             if (!connectionType) { showToast('Connect the device first', '…'); return; }
             if (logSession) { stopLogSession(); return; }
+            paintRecCats();
+            const m = document.getElementById('rec-modal');
+            if (m) m.classList.add('active');
+        }
+
+        // The board's clock now: log_secs arrives once per connection, so count
+        // on from bootAt (see startLogSession).
+        function logSecsAt() {
+            return bootAt === null ? logSecsNow
+                : Math.max(logSecsNow, Math.floor((Date.now() - bootAt) / 1000));
+        }
+
+        function startLogSession() {
+            const m = document.getElementById('rec-modal');
+            if (m) m.classList.remove('active');
+            if (!connectionType) { showToast('Connect the device first', '…'); return; }
+            if (logSession) return;
             if (!deviceLog) {
                 logPendingUntil = Date.now() + LOG_PENDING_MS;
                 setLogUi(true);
                 sendCommand({ log: true });
             }
             // One bracketed act. Recording an outing means both halves: the
-            // board writes what it beeped at, and the phone offers to pin what
-            // it matched. Two separate switches meant "am I recording?" had two
-            // answers and you could easily be half on.
+            // board writes what it beeped at, and the phone pins the categories
+            // ticked in the popup.
             // The bookmark must be the board's clock NOW, not when we connected.
             // log_boot/log_secs arrive only in the CMD:CFG reply, which is asked
             // for once per connection, so logSecsNow is frozen at connect time --
@@ -3929,20 +3811,19 @@
             // boot, which is exactly what bootAt (from cfg.uptime) tracks, so it
             // can be recomputed here with no extra round trip and no extra bytes
             // on the push, which is the tightest budget on the device.
-            const secsNow = bootAt === null ? logSecsNow
-                : Math.max(logSecsNow, Math.floor((Date.now() - bootAt) / 1000));
             logSession = {
-                boot: logBootNow, secs: secsNow, at: Date.now(), dev: devName || '',
+                boot: logBootNow, secs: logSecsAt(), at: Date.now(), dev: devName || '',
                 alerts0: (alertCount === null ? 0 : alertCount),
                 pins0: pinsCache.length,
-                // Remember whether the pin prompt was already armed, so Stop
-                // puts it back rather than switching off something the user
-                // turned on themselves before ever starting a session.
-                wasRecording: recordEnabled
+                // The consent, frozen for this recording: a dropped link that
+                // resumes carries it on, a new recording asks again.
+                cats: [...recCats], skipped: 0
             };
-            recordEnabled = true;
+            handledMacs.clear();
+            // Ask for location now, while the popup's answer is fresh, and wake
+            // a cold GPS. The fix itself is thrown away.
+            if (recCats.size) getFix().catch(() => {});
             try { localStorage.setItem(LOG_SESSION_KEY, JSON.stringify(logSession)); } catch (e) {}
-            paintRecord();
             paintLogSession();
             showToast('Recording — the board is logging', '●');
         }
@@ -3956,9 +3837,6 @@
             const sess = logSession;
             logSession = null;
             try { localStorage.removeItem(LOG_SESSION_KEY); localStorage.setItem(LOG_PENDING_KEY, JSON.stringify(Object.assign({ parkedAt: Date.now() }, sess))); } catch (e) {}
-            recordEnabled = !!sess.wasRecording;
-            try { localStorage.setItem(RECORD_PREF_KEY, recordEnabled ? '1' : '0'); } catch (e) {}
-            paintRecord();
             paintLogSession();
             showToast('Recording stopped: board disconnected. Reconnect and it saves the log.', '○');
         }
@@ -3972,9 +3850,9 @@
             // recording on rather than ending it; the board logged throughout.
             if (Date.now() - (sess.parkedAt || 0) < 60000) {
                 delete sess.parkedAt;
-                logSession = sess; recordEnabled = true;
-                try { localStorage.setItem(LOG_SESSION_KEY, JSON.stringify(sess)); localStorage.setItem(RECORD_PREF_KEY, '1'); } catch (e) {}
-                paintRecord(); paintLogSession();
+                logSession = sess;
+                try { localStorage.setItem(LOG_SESSION_KEY, JSON.stringify(sess)); } catch (e) {}
+                paintLogSession();
                 showToast('Reconnected: still recording', '✓');
                 return;
             }
@@ -3985,12 +3863,8 @@
             const sess = logSession;
             logSession = null;
             try { localStorage.removeItem(LOG_SESSION_KEY); } catch (e) {}
-            // Stop disarms the pin prompt again unless it was on beforehand.
             // Stopping never turns the board's own log off: the car case wants
             // it still logging after you put the phone away.
-            recordEnabled = !!(sess && sess.wasRecording);
-            try { localStorage.setItem(RECORD_PREF_KEY, recordEnabled ? '1' : '0'); } catch (e) {}
-            paintRecord();
             paintLogSession();
             saveAlertLog(false, sess);
         }
@@ -4006,11 +3880,15 @@
         // comment on adoptBoardEpochs for why this is separate from
         // logBootEpochs and lives only in memory, one board at a time.
         let lastReadEpochs = {};
+        // The board sent its own dates (any `epochs` key, even empty). Then a
+        // start it doesn't list is undated: this phone's guesses are keyed by
+        // boot number alone, so they could be another board's.
+        let lastReadDated = false;
 
         function handleLogFrame(o) {
             if (!logRx) return;
             if (o.names) logRx.names = String(o.names).split('\n').filter(Boolean);
-            if (o.epochs) adoptBoardEpochs(o.epochs, logRx.epochs);
+            if (o.epochs) { logRx.dated = true; adoptBoardEpochs(o.epochs, logRx.epochs); }
             if (o.err) { logRx.fail('device: ' + o.err); return; }
             if ('more' in o) logRx.more = !!o.more;
             if (o.done) logRx.page();
@@ -4033,6 +3911,7 @@
                         if (!st.more) {
                             clearTimeout(st.timer); logRx = null;
                             lastReadEpochs = st.epochs;
+                            lastReadDated = !!st.dated;
                             resolve({ recs: st.recs, names: st.names, epochs: st.epochs });
                             return;
                         }
@@ -4080,26 +3959,31 @@
 
         function logWallClock(rec) {
             // The current read's board anchors win -- they name the board that
-            // was just asked. Only when this read has nothing for that boot
-            // (older firmware with no epochs header, or a boot the board never
-            // dated either) does this fall back to this phone's own guesses.
-            const epoch = lastReadEpochs[rec.boot] || logBootEpochs[rec.boot];
+            // was just asked. Only a board too old to send any falls back to
+            // this phone's own guesses.
+            const epoch = lastReadEpochs[rec.boot] || (!lastReadDated && logBootEpochs[rec.boot]);
             return epoch ? new Date(epoch + rec.secs * 1000) : null;
         }
 
-        function logLine(rec) {
+        function logWhen(rec) {
             const when = logWallClock(rec);
             const pad = function (n) { return String(n).padStart(2, '0'); };
-            const t = when
+            return when
                 ? when.getFullYear() + '-' + pad(when.getMonth() + 1) + '-' + pad(when.getDate()) +
                   ' ' + pad(when.getHours()) + ':' + pad(when.getMinutes()) + ':' + pad(when.getSeconds())
                 // A boot nobody dated (no host connected before the
                 // power went) cannot be placed in time. Say how far into it.
-                : ('boot ' + rec.boot + ' +' + rec.secs + 's').padEnd(19);
+                : 'boot ' + rec.boot + ' +' + rec.secs + 's';
+        }
+
+        function logVendor(rec) {
+            try { return vendorOf({ mac: rec.mac, pub: true }) || ''; } catch (e) { return ''; }
+        }
+
+        function logLine(rec) {
             const cat = LOG_CATS[rec.cat] || ('cat ' + rec.cat);
-            let vend = '';
-            try { vend = vendorOf({ mac: rec.mac, pub: true }) || ''; } catch (e) { vend = ''; }
-            return [t, cat.padEnd(13), rec.mac, vend.padEnd(18),
+            const vend = logVendor(rec);
+            return [logWhen(rec).padEnd(19), cat.padEnd(13), rec.mac, vend.padEnd(18),
                     rec.rule ? '"' + rec.rule + '"' : '', String(rec.rssi)]
                    .join('  ').replace(/\s+$/, '');
         }
@@ -4115,24 +3999,77 @@
             return { total: recs.length, devices: Object.keys(macs).length, by: by };
         }
 
+        // Oldest-first records -> one entry per device and category, newest first.
+        function logDevices(recs) {
+            const by = new Map();
+            for (const r of recs) {
+                const k = r.mac + '|' + r.cat;
+                const d = by.get(k) || { mac: r.mac, cat: r.cat, best: -128, recs: [] };
+                by.delete(k); by.set(k, d);      // re-insert: the last heard ends up last
+                d.recs.push(r);
+                if (r.rule) d.rule = r.rule;
+                if (r.rssi > d.best) d.best = r.rssi;
+            }
+            return [...by.values()].reverse();
+        }
+
+        // The last hour, across restarts. This start is placed by the board's own
+        // clock, earlier ones by wall clock. A start nobody dated stays only if
+        // it could be inside the hour: not when a LATER start is already older.
+        function logLastHour(recs, bootNow, secsNow, nowMs) {
+            const cut = nowMs - 3600000;
+            const old = Object.keys(lastReadEpochs).map(Number)
+                .filter(b => b < bootNow && lastReadEpochs[b] <= cut);
+            const newestOld = old.length ? Math.max.apply(null, old) : -1;
+            return recs.filter(function (r) {
+                if (r.boot === bootNow) return r.secs >= secsNow - 3600;
+                const w = logWallClock(r);
+                return w ? w.getTime() >= cut : r.boot > newestOld;
+            });
+        }
+
+        // Read from the bookmark on, or null once the reason has been toasted.
+        async function fetchLog(boot, secs) {
+            showToast('Reading the log from the board…', '…');
+            try {
+                const got = await readAlertLog(boot, secs, function (n) {
+                    if (n && n % 512 === 0) showToast('Read ' + n + '…', '…');
+                });
+                return parseLogRecords(got.recs, got.names);
+            } catch (e) {
+                showToast('Could not read the log: ' + e.message, 'alert');
+                return null;
+            }
+        }
+
+        // Settings > Recording > View log. Reads only what the range needs, and
+        // writes no file.
+        async function viewLog(range) {
+            if (!connectionType) { showToast('Connect the device first', '…'); return; }
+            if (range !== 'all' && !logBootNow) { showToast('Still waiting for the board. Try again in a moment.', '…'); return; }
+            const boot = logBootNow, secs = logSecsAt();
+            let from = [0, 0];
+            if (range === 'drive') from = [boot, 0];
+            // ponytail: up for less than an hour reads back 20 starts. More
+            // restarts than that inside an hour would be missed.
+            if (range === 'hour') from = secs >= 3600 ? [boot, secs - 3600] : [Math.max(0, boot - 20), 0];
+            let recs = await fetchLog(from[0], from[1]);
+            if (!recs) return;
+            if (range === 'hour') recs = logLastHour(recs, boot, secs, Date.now());
+            if (!recs.length) { showToast('Nothing logged in that range', '○'); return; }
+            showLogView(recs, { hour: 'last hour', drive: 'since the board powered on', all: 'the whole log' }[range], '');
+        }
+
         // Writes the human file. Plaintext in Documents beside the .sscap
         // captures, deliberately: it carries no location, and a PIN prompt on
         // the move is how a log never gets saved.
         async function saveAlertLog(everything, sess) {
             if (!connectionType) { showToast('Connect the device first', '…'); return; }
             const from = (!everything && sess) ? sess : { boot: 0, secs: 0 };
-            showToast('Reading the log from the board…', '…');
-            let got;
-            try {
-                got = await readAlertLog(from.boot | 0, from.secs | 0, function (n) {
-                    if (n && n % 512 === 0) showToast('Read ' + n + '…', '…');
-                });
-            } catch (e) {
-                showToast('Could not read the log: ' + e.message, 'alert');
-                return;
-            }
-            const recs = parseLogRecords(got.recs, got.names);
-            if (!recs.length) { showToast('Nothing logged in that range', '○'); return; }
+            const recs = await fetchLog(from.boot | 0, from.secs | 0);
+            if (!recs) return;
+            const skip = sess && sess.skipped ? sess.skipped + ' not pinned: no GPS fix good enough.' : '';
+            if (!recs.length) { showToast('Nothing logged in that range. ' + skip, '○'); return; }
 
             const sum = logSummary(recs);
             const name = 'signalsweep-log-' + capStamp() + '.txt';
@@ -4141,53 +4078,92 @@
                 '# board: ' + (devName || 'unknown') + '   pulled: ' + new Date().toLocaleString(),
                 '# ' + sum.total + ' alerts from ' + sum.devices + ' devices',
                 '# times are local. "boot N +Ms" = a boot this phone never saw, so it cannot be dated.',
-                '# no location is recorded, by design.',
+                '# this file holds no location. Pins, if you saved any, are in the app.',
                 ''
             ].join('\n');
             const body = recs.map(logLine).join('\n') + '\n';
 
             let saved = null;
-            if (capNativeFs()) {
+            if (!(window.Capacitor && window.Capacitor.isNativePlatform())) {
+                // In a browser the Filesystem plugin "succeeds" into IndexedDB,
+                // where nobody will ever find it.
+                downloadBlob(new Blob([head + body], { type: 'text/plain' }), name);
+                saved = 'Downloaded ' + name + '. ';
+            } else if (capNativeFs()) {
                 try {
                     await window.CapFilesystem.writeFile({
                         path: name, data: head + body,
                         directory: window.CapDirectory.Documents,
                         encoding: window.CapEncoding.UTF8, recursive: true
                     });
-                    saved = name;
+                    saved = 'Saved to Documents as ' + name + '. ';
                 } catch (e) {
                     showToast('Could not write the file: ' + e.message, 'alert');
                 }
             }
-            showLogSummary(sum, saved, recs);
+            showLogView(recs, everything ? 'the whole log' : 'this recording',
+                (saved || 'Not saved to a file. ') + skip);
         }
 
-        function showLogSummary(sum, savedAs, recs) {
-            const body = document.getElementById('logsum-body');
-            if (body) {
-                let html = '<div class="logsum-big">' + sum.total + '</div>'
-                         + '<div class="logsum-sub">alerts from ' + sum.devices + ' device'
-                         + (sum.devices === 1 ? '' : 's') + '</div><div class="logsum-rows">';
-                for (const k of LOG_CATS) {
-                    if (!sum.by[k]) continue;
-                    const c = categoryOf(k);
-                    html += '<div class="logsum-row"><span style="color:' + esc(c.color) + '">'
-                          + (c.icon ? ico(c.icon) : '•') + ' ' + esc(k) + '</span><strong>'
-                          + sum.by[k] + '</strong></div>';
-                }
-                html += '</div>';
-                html += savedAs
-                    ? '<p class="set-note">Saved to Documents as <code>' + esc(savedAs) + '</code></p>'
-                    : '<p class="set-note">Not saved to a file — no filesystem on this platform.</p>';
-                const fw = logWallClock(recs[0]), lw = logWallClock(recs[recs.length - 1]);
-                if (fw && lw) {
-                    html += '<p class="set-note">' + esc(fw.toLocaleString()) + ' → '
-                          + esc(lw.toLocaleString()) + '</p>';
-                }
-                body.innerHTML = html;
-            }
+        // The readout: totals, then every device. In memory only; it goes when
+        // the board disconnects, like the live list.
+        let logView = null;   // { recs, label, note, cat }
+        const LOG_VIEW_DEVICES = 200, LOG_VIEW_TIMES = 50;
+        function showLogView(recs, label, note) {
+            logView = { recs: recs, label: label, note: note, cat: null };
+            paintLogView();
             const m = document.getElementById('logsum-modal');
             if (m) m.classList.add('active');
+        }
+        function clearLogView() {
+            logView = null;
+            const m = document.getElementById('logsum-modal');
+            if (m) m.classList.remove('active');
+            const b = document.getElementById('logsum-body');
+            if (b) b.innerHTML = '';
+        }
+
+        function logDeviceRow(d) {
+            const c = categoryOf(LOG_CATS[d.cat] || 'Other'), n = d.recs.length;
+            const newest = d.recs.slice(-LOG_VIEW_TIMES).reverse();
+            return '<details class="log-dev"><summary><span class="log-dev-t"><strong style="color:' + esc(c.color) + '">'
+                + ico(c.icon) + ' ' + esc(d.rule || LOG_CATS[d.cat] || 'Other') + '</strong><span>'
+                + esc([logVendor(d), d.mac].filter(Boolean).join(' · ')) + '</span><span>'
+                + esc(logWhen(d.recs[n - 1])) + '</span></span><span class="log-dev-n">'
+                + n + '×<br>' + d.best + ' dBm</span></summary><div class="log-dev-times">'
+                + newest.map(r => '<div><span>' + esc(logWhen(r)) + '</span><span>' + r.rssi + ' dBm</span></div>').join('')
+                + (n > newest.length ? '<div>and ' + (n - newest.length) + ' earlier</div>' : '')
+                + '</div></details>';
+        }
+
+        function paintLogView() {
+            const body = document.getElementById('logsum-body');
+            if (!body || !logView) return;
+            const sum = logSummary(logView.recs);
+            let html = '<div class="logsum-big">' + sum.total + '</div>'
+                     + '<div class="logsum-sub">alert' + (sum.total === 1 ? '' : 's') + ' from ' + sum.devices + ' device'
+                     + (sum.devices === 1 ? '' : 's') + ', ' + esc(logView.label) + '</div><div class="logsum-rows">';
+            LOG_CATS.forEach(function (k, i) {
+                if (!sum.by[k]) return;
+                const c = categoryOf(k), on = logView.cat === i;
+                html += '<button class="logsum-row' + (on ? ' on' : '') + '" aria-pressed="' + on + '" data-logcat="' + i
+                      + '"><span style="color:' + esc(c.color) + '">' + ico(c.icon) + ' ' + esc(k) + '</span><strong>'
+                      + sum.by[k] + '</strong></button>';
+            });
+            html += '</div>';
+            if (logView.note) html += '<p class="set-note">' + esc(logView.note) + '</p>';
+            const recs = logView.cat === null ? logView.recs
+                : logView.recs.filter(r => (LOG_CATS[r.cat] ? r.cat : LOG_CATS.indexOf('Other')) === logView.cat);
+            const section = function (title, part) {
+                const devs = logDevices(part);
+                if (!devs.length) return '';
+                return '<h3 class="set-label">' + title + '</h3>' + devs.slice(0, LOG_VIEW_DEVICES).map(logDeviceRow).join('')
+                    + (devs.length > LOG_VIEW_DEVICES ? '<p class="set-note">Showing the latest ' + LOG_VIEW_DEVICES + ' of '
+                        + devs.length + ' devices. Save the whole log to see them all.</p>' : '');
+            };
+            html += section('Latest first', recs.filter(r => logWallClock(r)));
+            html += section('Time unknown', recs.filter(r => !logWallClock(r)));
+            body.innerHTML = html;
         }
 
         function clearAlertLogConfirm() {
@@ -5028,10 +5004,6 @@
         // put you on the home screen. Returns false when there is nothing left
         // to go back to, which is the only case the caller may background on.
         function handleBack() {
-            // The consent prompt owns a queue: hiding the card without shifting
-            // it would strand every device behind it.
-            const consent = document.getElementById('consent-modal');
-            if (consent && consent.classList.contains('active')) { consentDismiss(); return true; }
             const open = document.querySelector('.modal-overlay.active');
             if (open) {
                 if (open.id === 'egg-modal') closeEgg();
@@ -5776,9 +5748,9 @@
         // was ever written to disk, but a session-long list in a live tab is
         // still a list, so it goes when the link does.
         //
-        // Deliberately NOT cleared: handledMacs (the per-device "already asked
-        // about recording" set), because a flapping BLE link would otherwise
-        // re-prompt for consent on every reconnect.
+        // Deliberately NOT cleared: handledMacs (what this recording already
+        // pinned), because a flapping BLE link would otherwise pin the same
+        // device again on every reconnect.
         function clearLiveState() {
             const ras = document.getElementById('row-act-modal');
             if (ras) ras.classList.remove('active');   // its row is gone with liveMatches
@@ -5788,6 +5760,7 @@
             // fail it now rather than leave the promise hanging and lock out the
             // next attempt on "a readback is already running".
             if (logRx) logRx.fail('disconnected');
+            clearLogView();
             liveMatches = {};
             rankAt = {};
             mapFix = null;
@@ -5843,9 +5816,6 @@
         });
 
         document.addEventListener('DOMContentLoaded', () => {
-            // Restore only the recording toggle (a preference, not a trail).
-            try { recordEnabled = localStorage.getItem(RECORD_PREF_KEY) === '1'; } catch (e) {}
-            paintRecord();
             // An open log session is a bookmark, not a trail: two integers saying
             // where to start reading. Android kills the app behind the camera and
             // in the background, and losing the mark would silently turn Stop into
@@ -5994,28 +5964,30 @@
                 // never dressed up as a detection, and must never trigger a
                 // request to pin it.
                 foxhuntMode = true;
-                recordEnabled = true;
-                consentQueue = [];
+                const recSess = (cats) => ({ boot: 1, secs: 0, at: Date.now(), alerts0: 0, pins0: 0, cats: cats, skipped: 0 });
+                const allCats = REC_CATS.map(c => c[0]);
+                const realFix0 = getFix;
+                getFix = () => Promise.resolve({ lat: 1, lng: 2, acc: 5 });
+                sightFix = null; logSession = recSess(allCats);
                 handledMacs.clear();
                 liveMatches = {};
                 ingestTargets([
                     { mac: 'BB:00:01', rssi: -55, confidence: 0 },              // unmatched
                     { mac: 'BB:00:02', rssi: -60, confidence: 80, type: 'Tracker' }
                 ]);
-                results.pinsOnlyMatches = consentQueue.length === 1 &&
-                                          consentQueue[0].mac === 'BB:00:02';
-                // A tag flood: the flood row is never offered a pin, and while it
+                results.pinsOnlyMatches = handledMacs.size === 1 && handledMacs.has('BB:00:02');
+                // A tag flood: the flood row is never pinned, and while it
                 // is live no tracker is (the board has muted them; 170 fakes must
-                // not become 170 prompts).
+                // not become 170 pins).
                 {
                     const savedLive = liveMatches;
-                    liveMatches = {}; consentQueue = [];
+                    liveMatches = {};
                     ingestTargets([
                         { mac: 'Tag flood: Tile', rssi: -50, confidence: 90, type: 'Tracker' },
                         { mac: 'BB:00:03', rssi: -60, confidence: 80, type: 'Tracker' }
                     ]);
-                    results.noPinsInTagFlood = consentQueue.length === 0 && !handledMacs.has('BB:00:03');
-                    liveMatches = savedLive; consentQueue = [];
+                    results.noPinsInTagFlood = handledMacs.size === 1 && !handledMacs.has('BB:00:03');
+                    liveMatches = savedLive;
                     handledMacs.clear(); handledMacs.add('BB:00:02');
                 }
                 // An unmatched device is its own state: no category, no icon,
@@ -6049,8 +6021,7 @@
                     sendCommand = sc;
                 }
 
-                recordEnabled = false;
-                consentQueue = [];
+                logSession = null; getFix = realFix0; sightFix = null;
                 handledMacs.clear();
 
                 // Radio filter, SSID display, and the weak-hint band.
@@ -6519,52 +6490,73 @@
                 wipePins();
                 results.wipeClearsLabels = Object.keys(labelsCache).length === 0 && !localStorage.getItem(STORE_KEY);
 
-                // Pins: "Yes, always" pins a category without a prompt, and every
-                // pin carries the fix from FIRST SIGHTING, not from the tap.
+                // Pins: only while recording, only the ticked categories, no prompt,
+                // the fix from first sighting, and a vague fix counted, not saved.
                 {
-                    const realFix = getFix; let fixN = 0;
-                    getFix = () => Promise.resolve({ lat: 10 + (++fixN), lng: 20, acc: 5 });
-                    recordEnabled = true; consentQueue = []; handledMacs.clear(); sightFix = null;
-                    pinsCache = []; pinAuto = new Set(['tracker']); pinMute = new Set();
-                    ingestTargets([{ mac: 'EE:00:01', type: 'Tracker', rssi: -60, confidence: 80 }]);
-                    ingestTargets([{ mac: 'EE:00:02', type: 'Flock Safety', rssi: -50, confidence: 80 }]);
-                    await new Promise(r => setTimeout(r, 30));
-                    const autoOk = pinsCache.length === 1 && pinsCache[0].mac === 'EE:00:01' &&
-                                   consentQueue.length === 1 && consentQueue[0].mac === 'EE:00:02';
-                    fixN = 100;                  // a fix taken at the tap would read 101
-                    await consentYes();
-                    results.pinAutoSightingFix = autoOk && pinsCache.length === 2 && pinsCache[1].lat === 11;
-                    // A vague fix falls back to asking.
-                    sightFix = null; getFix = () => Promise.resolve({ lat: 1, lng: 2, acc: 500 });
-                    ingestTargets([{ mac: 'EE:00:03', type: 'Tracker', rssi: -60, confidence: 80 }]);
-                    await new Promise(r => setTimeout(r, 30));
-                    results.pinAutoFallsBack = pinsCache.length === 2 && consentQueue.length === 1;
-                    // Weak hints and label-only rows never pin or ask, even with auto on.
-                    pinAuto = new Set(['none', 'other', 'alpr']);
+                    const realFix = getFix, wait = () => new Promise(r => setTimeout(r, 30));
+                    const flock = (n) => ({ mac: 'EE:00:' + n, type: 'Flock Safety', rssi: -50, confidence: 80 });
+                    const tag = (n) => ({ mac: 'EE:00:' + n, type: 'Tracker', rssi: -60, confidence: 80 });
+                    getFix = () => Promise.resolve({ lat: 11, lng: 20, acc: 5 });
+                    handledMacs.clear(); sightFix = null; pinsCache = [];
+                    logSession = null;
+                    ingestTargets([flock('01')]); await wait();
+                    const noneIdle = pinsCache.length === 0;
+                    logSession = recSess(['alpr']);
+                    ingestTargets([flock('01'), tag('02')]); await wait();
+                    ingestTargets([flock('01')]); await wait();
+                    results.pinOnlyChosen = noneIdle && pinsCache.length === 1 && pinsCache[0].mac === 'EE:00:01' && pinsCache[0].lat === 11;
+                    logSession = recSess([]);
+                    ingestTargets([flock('03')]); await wait();
+                    results.pinNoneChosen = pinsCache.length === 1;
+                    logSession = recSess(['alpr']); sightFix = null;
+                    getFix = () => Promise.resolve({ lat: 1, lng: 2, acc: 500 });
+                    ingestTargets([flock('04')]); await wait();
+                    results.pinVagueSkipped = pinsCache.length === 1 && logSession.skipped === 1;
+                    // Stop while the fix is still coming: nothing is saved.
+                    sightFix = null; let land; getFix = () => new Promise(r => { land = r; });
+                    ingestTargets([flock('09')]); logSession = null;
+                    land({ lat: 1, lng: 2, acc: 5 }); await wait();
+                    results.pinStopsWithRecording = pinsCache.length === 1 && !handledMacs.has('EE:00:09');
+                    // Weak hints and label-only rows never pin, whatever is ticked.
+                    sightFix = null; getFix = () => Promise.resolve({ lat: 1, lng: 2, acc: 5 });
+                    logSession = recSess(allCats.concat('none'));
                     ingestTargets([{ mac: 'EE:00:05', type: 'Flock Safety', matched_rule: 'Flock Safety MAC', rssi: -90, confidence: 30 },
                                    { mac: 'EE:00:06', matched_rule: 'Apple: iPhone/iPad/Mac', rssi: -70 },
                                    { mac: 'EE:00:07', matched_rule: 'Lite-On Vendor IE (weak)', rssi: -70, confidence: 30 },
                                    { mac: 'EE:00:08', type: 'Flock Safety', matched_rule: 'Flock wildcard probe', rssi: -90, confidence: 60 }]);
-                    await new Promise(r => setTimeout(r, 30));
-                    results.noPinForHints = pinsCache.length === 2 && consentQueue.length === 1;
-                    getFix = realFix; sightFix = null; pinAuto = new Set();
-                    recordEnabled = false; consentQueue = []; handledMacs.clear();
+                    await wait();
+                    results.noPinForHints = pinsCache.length === 1;
+                    getFix = realFix; sightFix = null; logSession = null; pinsCache = []; handledMacs.clear();
+                }
+                // Record asks first: the popup opens, and nothing starts until Start.
+                {
+                    const ct = connectionType, sc = sendCommand, gf = getFix, rcs = recCats, dl = deviceLog;
+                    const lsKey = localStorage.getItem(LOG_SESSION_KEY); let asked = 0;
+                    connectionType = 'BLE'; sendCommand = () => {}; getFix = () => { asked++; return Promise.reject(new Error('x')); };
+                    logSession = null; recCats = new Set(['alpr']);
+                    toggleLogSession();
+                    const waits = logSession === null;
+                    startLogSession();
+                    const started = !!logSession && logSession.cats.join() === 'alpr' && asked === 1;
+                    logSession = null; recCats = new Set();
+                    startLogSession();
+                    results.recordAsksFirst = waits && started && !!logSession && !logSession.cats.length && asked === 1;
+                    if (lsKey === null) localStorage.removeItem(LOG_SESSION_KEY); else localStorage.setItem(LOG_SESSION_KEY, lsKey);
+                    connectionType = ct; sendCommand = sc; getFix = gf; recCats = rcs; logSession = null; setLogUi(dl);
                 }
                 // A dropped link ends the recording and parks it for readback.
                 {
-                    const ls = logSession, re = recordEnabled, lsKey = localStorage.getItem(LOG_SESSION_KEY), rpKey = localStorage.getItem(RECORD_PREF_KEY);
-                    logSession = { boot: 3, secs: 9, at: Date.now(), alerts0: 0, pins0: 0, wasRecording: false };
-                    recordEnabled = true;
+                    const lsKey = localStorage.getItem(LOG_SESSION_KEY);
+                    logSession = Object.assign(recSess(['drone']), { boot: 3, secs: 9 });
                     endLogSessionOnDrop();
                     const parked = JSON.parse(localStorage.getItem(LOG_PENDING_KEY) || 'null');
-                    results.recEndsOnDrop = logSession === null && !recordEnabled && !!parked && parked.boot === 3 && parked.secs === 9;
-                    // ...and a reconnect within a minute carries it on.
+                    results.recEndsOnDrop = logSession === null && !!parked && parked.boot === 3 && parked.secs === 9;
+                    // ...and a reconnect within a minute carries it on, with its choices.
                     readPendingLog('');
-                    results.recResumesOnBlip = !!logSession && logSession.boot === 3 && recordEnabled && !localStorage.getItem(LOG_PENDING_KEY);
+                    results.recResumesOnBlip = !!logSession && logSession.boot === 3 && logSession.cats.join() === 'drone' && !localStorage.getItem(LOG_PENDING_KEY);
                     localStorage.removeItem(LOG_PENDING_KEY);
                     if (lsKey === null) localStorage.removeItem(LOG_SESSION_KEY); else localStorage.setItem(LOG_SESSION_KEY, lsKey);
-                    if (rpKey !== null) localStorage.setItem(RECORD_PREF_KEY, rpKey);
-                    logSession = ls; recordEnabled = re;
+                    logSession = null;
                 }
                 // Long-press copy: one line, no repeated words, no empty fields.
                 results.rowCopy = rowCopyText({ mac: '02:00:00:00:00:01', name: 'Cam', rule: 'Cam', rssi: -60, ch: 6 })
@@ -6631,6 +6623,27 @@
                     results.logLineUndatedBoot = undated.indexOf('boot 7 +300s') === 0 &&
                         undated.indexOf('A4:11:22:33:44:55') > 0 && undated.indexOf('-67') > 0;
                     results.logLineDatedBoot = dated.indexOf('2026-09-19 12:05:00') === 0;
+
+                    // The view: one row per device, newest first; a hostile rule
+                    // name is escaped; a disconnect empties it.
+                    const R = (boot, secs, mac, cat, rssi, rule) => ({ boot, secs, mac, cat, rssi, rule: rule || '' });
+                    const devs = logDevices([R(1, 1, 'AA', 0, -80), R(1, 2, 'BB', 3, -70), R(1, 3, 'AA', 0, -60)]);
+                    results.logDevicesGrouped = devs.length === 2 && devs[0].mac === 'AA' && devs[0].recs.length === 2 && devs[0].best === -60;
+                    const savedE = lastReadEpochs, now = Date.parse('2026-12-21T12:00:00'), H = 3600000;
+                    lastReadEpochs = { 5: now - 5 * H, 7: now - H / 2 }; logBootEpochs = {};
+                    const hour = logLastHour([R(4, 1, 'undated, before an old start', 0, 0), R(5, 1, 'old', 0, 0),
+                        R(6, 1, 'undated, maybe', 0, 0), R(7, 1, 'earlier start', 0, 0), R(8, 1, 'this start', 0, 0)], 8, 600, now);
+                    results.logLastHour = hour.map(r => r.boot).join() === '6,7,8' &&
+                        logLastHour([R(8, 100, 'x', 0, 0), R(8, 5000, 'y', 0, 0)], 8, 7200, now).length === 1;
+                    // Another board's boot 41 must not date this board's.
+                    logBootEpochs = { 41: now }; lastReadEpochs = {}; lastReadDated = true;
+                    results.logNoBorrowedDate = logWallClock(R(41, 1, 'AA', 0, 0)) === null;
+                    lastReadDated = false;
+                    lastReadEpochs = savedE; logBootEpochs = saved;
+                    results.logRowEscaped = logDeviceRow(logDevices([R(1, 1, 'AA', 0, -80, '<img src=x>')])[0]).indexOf('<img') < 0;
+                    showLogView([R(1, 1, 'AA', 0, -80)], 'x', '');
+                    clearLiveState();
+                    results.logViewClearedOnDrop = logView === null;
                 }
 
                 // The on-phone analyzer finds the exact Flock fingerprint in a

@@ -603,13 +603,6 @@
         .sig-t code { font-family:var(--mono); font-size:0.72rem; color:var(--ss-text); }
         .sig-cat { float:right; font-size:0.68rem; font-weight:700; padding:1px 7px;
             border-radius:999px; border:1px solid currentColor; margin-left:6px; }
-        /* The consent prompt's third answer: same weight as a real choice --
-           it is one -- but visibly quieter than yes/no so it reads as the
-           escalation it is. */
-        .consent-mute { width:100%; min-height:44px; padding:0.6rem 0.8rem;
-            border-radius:10px; cursor:pointer; font:inherit; font-size:0.8rem;
-            background:none; border:1px solid var(--card-border);
-            color:var(--text-muted); }
         /* The sub-page's own heading repeats the title in the top bar. */
         .set-page > .set-label:first-child { display:none; }
         /* Same shape and colour as the header's Connect button: this is a
@@ -722,7 +715,18 @@
         .logsum-rows { display:flex; flex-direction:column; gap:6px; margin-bottom:1rem; }
         .logsum-row { display:flex; justify-content:space-between; align-items:center;
             padding:0.55rem 0.8rem; background:rgba(255,255,255,0.05);
-            border:1px solid var(--card-border); border-radius:10px; font-size:0.9rem; }
+            border:1px solid var(--card-border); border-radius:10px; font:inherit; font-size:0.9rem;
+            width:100%; min-height:44px; color:var(--text-main); cursor:pointer; }
+        .logsum-row.on { border-color:var(--ss-cyan); }
+        /* One device in the log; native <details>, so tap and keyboard both open it. */
+        .log-dev { border:1px solid var(--card-border); border-radius:10px; margin-bottom:6px; font-size:0.85rem; }
+        #logsum-body .set-label { margin:1rem 0 0.5rem; }
+        .log-dev summary { display:flex; justify-content:space-between; gap:12px; padding:0.6rem 0.8rem; cursor:pointer; }
+        .log-dev-t { display:flex; flex-direction:column; gap:2px; min-width:0; overflow-wrap:anywhere; }
+        .log-dev-t span, .log-dev-n, .log-dev-times { color:var(--text-muted); font-size:0.78rem; }
+        .log-dev-n { flex:none; text-align:right; line-height:1.5; }
+        .log-dev-times { padding:0 0.8rem 0.6rem; }
+        .log-dev-times div { display:flex; justify-content:space-between; padding:2px 0; }
         .snd-label { display:flex; flex-direction:column; gap:2px; }
         .snd-label em { font-style:normal; font-size:0.72rem; color:var(--text-muted); }
         /* The row is the tap target; its switch is a span, not a second button. */
@@ -1098,8 +1102,8 @@
         </div>
 
         <!-- Recording. One bracketed act, not two settings you hope are both
-             on: Start turns the board's alert log on and arms the pin prompt,
-             Stop reads the log back, writes the .txt and disarms it. The board
+             on: Record asks what to pin, turns the board's alert log on and pins
+             the ticked categories; Stop reads the log back and writes the .txt. The board
              keeps logging either way -- that is the whole point of it working
              with the phone in your pocket or at home. -->
         <div class="rec" id="rec-bar">
@@ -1220,7 +1224,7 @@
                  with two exports. -->
             <section class="finder-card">
                 <h3 class="set-label">Saved pins</h3>
-                <p class="set-note">Places you confirmed, one GPS fix each, kept only in the app's private storage, protected by your phone's lock screen. Turn the prompt on with <strong>Record</strong> on the Sweep screen, or in Settings.</p>
+                <p class="set-note">Where your phone was when it matched something you chose to pin, with the time. Kept only in the app's private storage, protected by your phone's lock screen. <strong>Record</strong> on the Sweep screen asks what to pin.</p>
                 <div id="pins-body" style="margin:0.6rem 0;"></div>
                 <div class="btn-row">
                     <button class="ctrl-btn" onclick="exportPinsFile()">Export JSON</button>
@@ -1253,7 +1257,7 @@
                 </button>
                 <button class="set-idx" data-set="recording">
                     <span class="set-idx-i">&#9679;</span>
-                    <span class="set-idx-t">Recording<em>The board&rsquo;s alert log and the pin prompt</em></span>
+                    <span class="set-idx-t">Recording<em>The board&rsquo;s alert log and SD card</em></span>
                     <span class="set-idx-c">&rsaquo;</span>
                 </button>
                 <button class="set-idx" data-set="radios">
@@ -1400,33 +1404,21 @@
                 <h3 class="set-label">Recording</h3>
                 <p class="set-note">
                     <strong>Record</strong> on the Sweep screen brackets an outing: it
-                    turns the board&rsquo;s log on, and asks to pin what matches. These
-                    are the same switches on their own, plus the housekeeping.
+                    turns the board&rsquo;s log on, and pins the categories you pick when
+                    you start. The board&rsquo;s log never holds a location.
                 </p>
                 <div class="set-row">
                     <span>Log alerts on the board</span>
                     <button class="set-toggle off" id="btn-log" onclick="toggleAlertLog()">Off</button>
                 </div>
                 <p class="set-note" id="log-note" style="margin:0.5rem 0 0.75rem;">Off. The board keeps no record of what it beeped at.</p>
-                <div class="set-row">
-                    <span>Ask to pin matches on the map</span>
-                    <button class="set-toggle off" id="btn-record" onclick="toggleRecording()">Off</button>
+                <h3 class="set-label">View log</h3>
+                <div class="btn-row">
+                    <button class="ctrl-btn" onclick="viewLog('hour')">Last hour</button>
+                    <button class="ctrl-btn" onclick="viewLog('drive')">This drive</button>
+                    <button class="ctrl-btn" onclick="viewLog('all')">Everything</button>
                 </div>
-                <!-- Undo for the consent prompt's third answer. A mute made in
-                     one tap in the field must be visible somewhere, or it is a
-                     prompt that mysteriously stopped working weeks later. -->
-                <div id="pin-auto-row" hidden>
-                    <p class="set-note" style="margin:0.5rem 0 0.4rem;">Pinning these without asking &mdash; tap to ask again:</p>
-                    <div class="btn-row" id="pin-auto-list"></div>
-                </div>
-                <div id="pin-mute-row" hidden>
-                    <p class="set-note" style="margin:0.5rem 0 0.4rem;">Not asking about these any more &mdash; tap to start again:</p>
-                    <div class="btn-row" id="pin-mute-list"></div>
-                </div>
-                <p class="set-note" style="margin:0.5rem 0 0.75rem;">
-                    Each matched device asks before saving one GPS fix.
-                    Stopping a recording turns this back off unless you set it here.
-                </p>
+                <p class="set-note" style="margin:0.5rem 0 0.75rem;">This drive starts when the board last powered on. Viewing saves nothing to the phone.</p>
                 <div class="btn-row">
                     <button class="ctrl-btn" onclick="saveAlertLog(true)">Save the whole log</button>
                     <button class="ctrl-btn" style="border-color:var(--accent-red);color:var(--accent-red)" onclick="clearAlertLogConfirm()">Clear log</button>
@@ -1602,25 +1594,19 @@
         </div>
     </div>
 
-    <!-- Consent Modal -->
-    <div class="modal-overlay" id="consent-modal">
+    <!-- Record: the whole consent, once per recording. Start freezes the ticked
+         categories into the session; nothing asks again while it runs. -->
+    <div class="modal-overlay" id="rec-modal">
         <div class="modal-card">
-            <div class="modal-header">
-                <h2>Record location?</h2>
-                <p id="consent-text"></p>
+            <div class="modal-header"><h2>Record this trip?</h2></div>
+            <p class="set-note">Your phone will save its <strong>GPS location and the time</strong> whenever it matches something you pick below. Together, those pins are a trail of where you&rsquo;ve been. Anyone who gets into this phone, including police, could use them to work out your movements.</p>
+            <h3 class="set-label" style="margin:1rem 0 0.5rem;">Save locations for</h3>
+            <div class="snd-list" id="rec-cats"></div>
+            <p class="set-note" style="margin:0.75rem 0;">Turn them all off to record without GPS. This doesn&rsquo;t change what the board detects or beeps at. Pins need this app open on screen; the board keeps logging either way.</p>
+            <div class="btn-row">
+                <button class="ctrl-btn" onclick="document.getElementById('rec-modal').classList.remove('active')">Cancel</button>
+                <button class="ctrl-btn on" onclick="startLogSession()">Start recording</button>
             </div>
-            <div class="modal-actions" style="display:flex;gap:10px;">
-                <button class="ctrl-btn" onclick="consentDismiss()">No</button>
-                <button class="ctrl-btn on" onclick="consentYes()">Yes, pin it</button>
-                <!-- Saying yes to every tracker on a drive is the same answer
-                     forty times. Undo: the chips in Settings > Recording. -->
-                <button class="consent-mute" id="consent-auto" onclick="consentAutoCat()">Yes</button>
-                <!-- The moment you know you do not care about a whole category
-                     is this one. Making it a dead end sends you to Settings to
-                     say what you already decided here. -->
-                <button class="consent-mute" id="consent-mute" onclick="consentMuteCat()">No</button>
-            </div>
-            <p style="font-size:0.75rem;color:var(--text-muted);text-align:center;margin-top:0.5rem;">Only this device's location is saved, in the app's private storage.</p>
         </div>
     </div>
 
@@ -1689,7 +1675,7 @@
     <div class="modal-overlay" id="logsum-modal">
         <div class="modal-card">
             <button class="modal-close-btn" onclick="document.getElementById('logsum-modal').classList.remove('active')">&times;</button>
-            <div class="modal-header"><h2>What you passed</h2><p>From the board&rsquo;s own alert log. No location was recorded.</p></div>
+            <div class="modal-header"><h2>What you passed</h2><p>From the board&rsquo;s own alert log, which never holds your location. Pins are kept separately, on the map.</p></div>
             <div id="logsum-body"></div>
         </div>
     </div>

@@ -71,6 +71,10 @@ plugged in (C5 or S3) and flashes the matching image. The app runs on the same
 site at [`/app/`](https://flash.signalsweep.net/app/) and talks to the
 board over Bluetooth, so a laptop needs nothing but the browser.
 
+**Board not in the list?** Check the cable first. Some USB-C cables only charge:
+the board lights up, but the computer never sees it. Windows should play a sound
+when you plug it in. No sound? Try another cable.
+
 ### The script: board and Android phone
 
 ```bash
@@ -131,7 +135,7 @@ Mute any category you don't care about. It's still detected and listed, just qui
 **Private by design**
 - **Keeps its mouth shut.** Receive-only stops its Bluetooth advertising, so it isn't announcing itself to the gear it's hunting. It keeps listening and beeping.
 - **No trail.** The app shows what's here right now and forgets it when you disconnect. Vendor names are looked up offline; no MAC ever leaves your phone.
-- **Pins only when you say yes.** One device at a time, off by default. Pins, finds and photos live in the app's private storage behind your phone's lock screen, and never ride a cloud backup.
+- **Pins only when you record.** Hit Record and it warns you what a trail of pins gives away, then asks which categories to pin. Turn them all off and it logs without GPS. A pin is saved only where something matched, never in between. Pins, finds and photos live in the app's private storage behind your phone's lock screen, and never ride a cloud backup.
 
 ## The full build
 
@@ -157,7 +161,7 @@ write, and its only parameter is a MAC.
 No cloud, no telemetry, no accounts. The app keeps no history: what's in range
 shows up, and it's wiped when you disconnect. The board logs what it beeped at
 (switch it off if you like), never where. The one location anything keeps is
-a pin you say yes to.
+a pin, for the categories you pick when you hit Record.
 
 Listening to radio is legal in most places. Transmitting usually isn't, and this
 barely does: a Bluetooth advert you can switch off, the scan requests that ask
