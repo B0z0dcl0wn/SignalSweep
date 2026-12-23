@@ -37,6 +37,16 @@ All notable changes to SignalSweep are recorded here.
 - In a browser, saving the log now downloads it. It used to say "Saved to
   Documents" while the file went into hidden browser storage.
 
+### Changed -- The app says what to do when a browser has no Bluetooth
+
+- A browser without Web Bluetooth used to get "use Chrome", even on Linux where
+  it already was Chrome. The Connect screen now says what fits: the flag to turn
+  on for Chrome on Linux and for Brave, the USB cable for desktop Firefox (151
+  and newer), and on iPhone and iPad that no setting will fix it.
+- It shows as soon as Connect opens, not after a tap on a button that can't work.
+- Trap: Android's browser string says "Linux" too, and an iPad's says "Macintosh".
+- The Connect screen carries the charge-only cable tip.
+
 ### Docs -- Check the cable first
 
 - The README and the flasher page say what a charge-only USB cable looks like:

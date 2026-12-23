@@ -4952,6 +4952,33 @@
         let serialPipes = [];
         let rxBuffer = '';
 
+        // What to do when this browser has no Web Bluetooth. Only ever called
+        // once the API is known to be missing, so a wrong guess about the
+        // browser costs a wrong tip, never a working button. A browser that has
+        // the API (Bluefy on iPhone says it does) never gets here.
+        function noBluetoothHelp(nav, secure) {
+            const ua = nav.userAgent || '';
+            const usb = 'serial' in nav;
+            const orUsb = usb ? ' Or connect with a USB cable instead.' : '';
+            // An iPad calls itself a Mac; the touch screen gives it away.
+            if (/iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && nav.maxTouchPoints > 1))
+                return "Web pages in this browser can't reach the board: Safari and Chrome on iPhone and iPad have no Bluetooth or USB for web pages. Use a computer or an Android phone. The board still beeps on its own without the app.";
+            if (secure === false)
+                return 'Browsers only allow Bluetooth and USB on a secure page. Open the https:// address instead.';
+            const android = /Android/.test(ua);
+            const linux = /Linux/.test(ua) && !android;
+            if (/Firefox\//.test(ua))
+                return "Firefox has no Bluetooth for web pages. " + (android ? 'Use Chrome, or the SignalSweep Android app.'
+                    : usb ? 'Connect with a USB cable instead, or open this page in Chrome or Edge.'
+                    : 'Open this page in Chrome or Edge. Firefox 151 and newer can also connect with a USB cable.');
+            if (nav.brave)
+                return 'Brave turns Bluetooth off for web pages. Open brave://flags, search for "bluetooth", turn on Web Bluetooth and restart Brave.'
+                    + (linux ? ' On Linux, turn on "Experimental Web Platform features" there too.' : '') + orUsb;
+            if (linux && /Chrome\//.test(ua))
+                return 'On Linux, Bluetooth for web pages is switched off by default. Open chrome://flags, turn on "Experimental Web Platform features" and restart the browser.' + orUsb;
+            return "This browser has no Bluetooth for web pages. Use Chrome, Edge or Opera on a computer, or Chrome on Android." + orUsb;
+        }
+
         function checkApiSupport() {
             const bleBadge = document.getElementById('bleSupportBadge');
             const serialBadge = document.getElementById('serialSupportBadge');
@@ -4963,6 +4990,9 @@
                 bleBadge.className = 'api-badge ok'; bleBadge.textContent = 'Supported';
             } else {
                 bleBadge.className = 'api-badge warn'; bleBadge.textContent = 'Not Supported';
+                // Said here, before anyone taps the button that can't work.
+                const help = document.getElementById('connHelp');
+                if (help) { help.textContent = noBluetoothHelp(navigator, window.isSecureContext); help.hidden = false; }
             }
             // Two different transports reach the same cable: WebSerial in a
             // desktop browser, and the Android USB host stack through the
@@ -5221,7 +5251,7 @@
                 return;
             }
             if (!('bluetooth' in navigator)) {
-                alert('Web Bluetooth API is not supported by your browser. Please use Google Chrome, Microsoft Edge, or Opera.');
+                alert(noBluetoothHelp(navigator, window.isSecureContext));
                 return;
             }
             setConnState('warn', 'Connecting…');
@@ -5452,7 +5482,7 @@
 
         async function connectWebSerial() {
             if (!('serial' in navigator)) {
-                alert('WebSerial API is not supported by your browser. Please use Google Chrome, Microsoft Edge, or Opera.');
+                alert('This browser can\'t use the USB cable. Use Chrome, Edge, Opera, or Firefox 151 and newer, on a computer.');
                 return;
             }
             setConnState('warn', 'Connecting…');
@@ -5892,6 +5922,22 @@
                 results.ruleNotePlain = ruleStrengthNote({ oui: 'x', weight: 60 }) === ' (listed, no beep)';
 
                 // Category routing
+                {
+                    const h = (ua, more, sec) => noBluetoothHelp(Object.assign({ userAgent: ua }, more), sec !== false);
+                    const X = 'Mozilla/5.0 (X11; Linux x86_64) ', C = 'Chrome/148.0 Safari/537.36';
+                    results.helpIphone  = /iPhone and iPad/.test(h('Mozilla/5.0 (iPhone; CPU iPhone OS 26_0) CriOS/148', { brave: {} }));
+                    results.helpIpad    = /iPhone and iPad/.test(h('Mozilla/5.0 (Macintosh) Safari/605', { maxTouchPoints: 5 }));
+                    results.helpMac     = /Chrome, Edge or Opera/.test(h('Mozilla/5.0 (Macintosh) Safari/605', { maxTouchPoints: 0 }));
+                    results.helpLinux   = /chrome:\/\/flags/.test(h(X + C, { serial: {} })) && /USB cable/.test(h(X + C, { serial: {} }));
+                    results.helpBrave   = /brave:\/\/flags/.test(h('Mozilla/5.0 (Windows NT 10.0) ' + C, { brave: {} }))
+                                        && /Experimental/.test(h(X + C, { brave: {} }));
+                    results.helpFirefox = /USB cable instead/.test(h(X + 'Firefox/152.0', { serial: {} }))
+                                        && /Open this page in Chrome/.test(h(X + 'Firefox/140.0'))
+                                        && /Android app/.test(h('Mozilla/5.0 (Android 16; Mobile) Firefox/152.0'));
+                    // Android's UA says Linux too; the desktop flag tip must not reach it.
+                    results.helpAndroid = !/flags/.test(h('Mozilla/5.0 (Linux; Android 16) ' + C));
+                    results.helpHttp    = /https/.test(h(X + C, {}, false));
+                }
                 results.catDrone   = categoryOf('Remote ID Drone').key === 'drone';
                 results.catTracker = categoryOf('Apple Find My Tracker').key === 'tracker';
                 results.catBodycam = categoryOf('Axon').key === 'bodycam';

@@ -1581,6 +1581,8 @@
                 </button>
             </div>
             <div class="api-support-info">
+                <!-- Filled only when the browser has no Web Bluetooth. -->
+                <div id="connHelp" role="note" style="margin-bottom:0.75rem;line-height:1.4;color:var(--accent-amber);" hidden></div>
                 <div class="api-badge-row"><span>Bluetooth:</span><span class="api-badge" id="bleSupportBadge">Checking...</span></div>
                 <div class="api-badge-row"><span>USB serial:</span><span class="api-badge" id="serialSupportBadge">Checking...</span></div>
                 <!-- Troubleshooting, not instructions: it sits under the two
@@ -1588,8 +1590,8 @@
                      and then in the way of the button you came here to press.
                      A quiet board is invisible to the picker, and the picker
                      cannot say so, which is the one thing worth keeping here. -->
-                <div style="margin-top:0.5rem;line-height:1.4;color:var(--text-muted);">Board not in the list? Tap its BOOT button to make it visible for two minutes &mdash; it may also still be connected to another phone.</div>
-                <div style="margin-top:0.5rem;line-height:1.4;color:var(--text-muted);" id="connApiNote">On Android, USB goes through the phone's own USB host stack &mdash; plug the device in with a USB-C cable and accept the permission prompt. In a desktop browser it uses WebSerial, which needs Chrome, Edge or Opera.</div>
+                <div style="margin-top:0.5rem;line-height:1.4;color:var(--text-muted);">Board not in the list? Tap its BOOT button to make it visible for two minutes &mdash; it may also still be connected to another phone. Using USB? Some cables only charge: the board lights up but nothing sees it. Windows should play a sound when you plug it in. If not, try another cable.</div>
+                <div style="margin-top:0.5rem;line-height:1.4;color:var(--text-muted);" id="connApiNote">On Android, USB goes through the phone's own USB host stack &mdash; plug the device in with a USB-C cable and accept the permission prompt. On a computer, USB works in Chrome, Edge, Opera, or Firefox 151 and newer.</div>
             </div>
         </div>
     </div>
