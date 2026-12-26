@@ -4,6 +4,8 @@ All notable changes to SignalSweep are recorded here.
 
 ## [Unreleased]
 
+## [0.14.1] — 2026-12-26 — Ask once
+
 ### Changed -- Receive-only says how to get back in without opening the case
 
 - The receive-only warning, its toast, the Emissions page and the Connect popup
