@@ -4,6 +4,13 @@ All notable changes to SignalSweep are recorded here.
 
 ## [Unreleased]
 
+### Changed -- Receive-only says how to get back in without opening the case
+
+- The receive-only warning, its toast, the Emissions page and the Connect popup
+  sent people to the BOOT button, which sits inside the case behind four screws.
+  They now lead with a USB cable, which keeps full control in receive-only, and
+  say where BOOT is. No behaviour changed: a BOOT tap still works.
+
 ### Changed -- Record asks once what to pin, then never interrupts
 
 - Record used to ask about every matched device with a four-button popup, which

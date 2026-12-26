@@ -4206,11 +4206,12 @@
             const overBle = connectionType === 'BLE';
             const warning = overBle
                 ? 'THIS CONNECTION WILL DROP and the app will not reconnect on its own. ' +
-                  'Tap the BOOT button on the device to make it discoverable again for ' +
-                  'two minutes.'
+                  'To get back in, connect with a USB cable and turn this off. Or tap ' +
+                  'the BOOT button (inside the case on a cased unit) to make it ' +
+                  'discoverable for two minutes.'
                 : 'This cable is unaffected and keeps full control -- only the radio ' +
                   'goes quiet. Bluetooth clients will not see the device until you ' +
-                  'turn advertising back on here, or tap BOOT.';
+                  'turn advertising back on here.';
             if (!confirm(
                 'Receive-only stops the device advertising itself, so nobody — ' +
                 'including whatever it is watching for — can see it on the air.\n\n' +
@@ -4220,7 +4221,7 @@
             // because the device is deliberately gone rather than faulty.
             if (overBle) cancelReconnect();
             setRxOnlyUi(true);
-            showToast(overBle ? 'Receive-only — tap BOOT to return' : 'Receive-only — radio quiet', '●');
+            showToast(overBle ? 'Receive-only — use a USB cable to turn it off' : 'Receive-only — radio quiet', '●');
         }
 
         // Park the board's Wi-Fi hopper on one channel (0 sweeps again). The
