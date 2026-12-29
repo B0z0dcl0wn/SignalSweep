@@ -4,6 +4,22 @@ All notable changes to SignalSweep are recorded here.
 
 ## [Unreleased]
 
+### Fixed -- Deauth detector no longer counts a router's retries
+
+- **A deauth tells a device to drop off Wi-Fi; if it does not answer, the router
+  re-sends the same frame up to seven times.** We counted every copy, so one
+  ordinary goodbye could approach the flood threshold (30 frames / 5 s) on its
+  own -- our 2026-09-28 soak already saw normal routers reach 11-24. A retry
+  carries the 802.11 Retry bit (flags byte, `0x08`); the detector now skips any
+  frame that has it and counts first transmissions only.
+- Evidence: lookout logged a false "deauth flood" on 2026-12-27 that was 7 real
+  frames plus 50 retries in 10 s. Attack-toggle only. `app/selftest.js` pins the
+  skip. Bench-checked 2026-12-29 (S3 + WiFi Pineapple, our own AP): a real flood
+  still fires -- "Deauth burst - 64 frames" at 30 pushes/30 s, well past the
+  30-frame threshold -- so skipping retries does not blunt genuine detection. The
+  false-positive it fixes (a router's retransmissions) rests on the field capture
+  plus the Retry-bit logic; a legitimate retry storm cannot be summoned on a bench.
+
 ### Fixed -- Google Find My beeps only for a tag away from its owner
 
 - **Android phones send the same `0xFEAA` frame as Google Find My tags**, so a

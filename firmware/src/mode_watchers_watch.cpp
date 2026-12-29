@@ -2358,6 +2358,11 @@ static void watchersWifiPromiscuousCallback(void* buf, wifi_promiscuous_pkt_type
     // a broadcast deauth (addr1 = ff:ff:ff:ff:ff:ff) hits every client at once and
     // counts double. Attack toggle only -- roaming APs deauth constantly.
     if (attackDetect && ftype == 0 && (fsubtype == 12 || fsubtype == 10)) {
+        // A router re-sends a deauth up to 7 times to a client that is already
+        // gone; every retry carries the 802.11 Retry bit (flags byte, 0x08).
+        // Counting them turned 7 real frames + 50 retries into a false flood
+        // (lookout field capture 2026-12-27). Count first transmissions only.
+        if (payload[1] & 0x08) return;
         static const uint8_t bcast[6] = {0xFF,0xFF,0xFF,0xFF,0xFF,0xFF};
         bool isBroadcast = (memcmp(addr1, bcast, 6) == 0);
         uint32_t frames = deauthNote(&deauthState, attackMac48(addr2), isBroadcast, millis());

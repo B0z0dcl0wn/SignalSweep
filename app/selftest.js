@@ -1126,6 +1126,10 @@ if (!/#define W_TAG_NEAR\s+60\b/.test(wwSrc) || !/if \(smartTagAway\(/.test(wwSr
 // Google FMDN: a phone (Flags 0x02) or a 0x40 tag lists; only a separated tag beeps.
 if (!/if \(fmdnAway\(frame, flags\)\) return[^;]*;\s*if \(weight\) \*weight = W_TAG_NEAR;/.test(wwSrc))
     regFail.push('FMDN split gone (Android phones and tags beside their owner would beep)');
+// Deauth flood must skip retransmissions: a router re-sends a deauth up to 7
+// times (Retry bit 0x08), and counting them faked a flood (upstream 2026-12-28).
+if (!/fsubtype == 12 \|\| fsubtype == 10\)\) \{[\s\S]{0,400}?if \(payload\[1\] & 0x08\) return;/.test(wwSrc))
+    regFail.push('deauth detector counts 802.11 retries (payload[1] & 0x08) -- a normal router can fake a flood');
 // v20: BLE name substrings anyone can type never beep alone as Flock, and
 // "fs_" (it matches "Chiefs_...") is gone.
 for (const m of wwSrc.matchAll(/addRule\("Flock BLE Name"[^;]*;/g))
