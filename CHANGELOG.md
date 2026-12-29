@@ -4,6 +4,19 @@ All notable changes to SignalSweep are recorded here.
 
 ## [Unreleased]
 
+### Fixed -- A SmartTag beeps only when it is away from its owner
+
+- **Samsung SmartTags beeped in every state**, including on the keys of the
+  person next to you. The tag says which state it is in: `0xFD5A` service data,
+  byte 0, bits 0-2. 2 and 3 (away from its owner) still beep at 80. Every other
+  state, and a tag still in setup (`0xFD59`), is listed at 60 without a beep:
+  the same split DULT tags already have.
+- State 1 means the tag has only just lost its owner, so it lists too. A planted
+  tag beeps once it reports 2 or 3, not the moment it is dropped.
+- The states come from AirGuard's source (`SamsungTracker.getConnectionState`).
+  No SmartTag has crossed our captures yet, so the host tests
+  (`tracker_checks_test`) prove the decoding, not the tag.
+
 ### Fixed -- "Flock-family" is not a camera
 
 - **The Flock network-name rule now needs six hex digits after `Flock-`.** It

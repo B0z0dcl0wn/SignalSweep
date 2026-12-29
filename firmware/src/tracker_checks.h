@@ -23,6 +23,15 @@ static inline DultState dultState(const uint8_t* sd, size_t n) {
     return (sd[1] & 0x01) ? DULT_NEAR_OWNER : DULT_SEPARATED;
 }
 
+// Samsung SmartTag, service data 0xFD5A: byte 0 bits 0-2 are the tag's state.
+// 1 = just lost its owner, 2 = offline, 3 = offline a long time; anything else
+// is connected to the owner's phone. Only 2 and 3 are "away from its owner".
+// Source: seemoo-lab/AirGuard SamsungTracker.getConnectionState (Apache-2.0,
+// facts only). No field capture yet.
+static inline bool smartTagAway(const uint8_t* sd, size_t n) {
+    return sd && n >= 1 && ((sd[0] & 0x07) == 2 || (sd[0] & 0x07) == 3);
+}
+
 // Invoxia GPS tracker (LTE-M / LoRa, cars and bikes): BLE name "LWT" + three
 // digits + "_", then the end of its own address, e.g. "LWT100_E7:24". It sends
 // no Find My / FMDN frame, so the name is all there is. Anchored: "MyLWT100_"

@@ -1119,6 +1119,10 @@ if (!/tracker_checks_test/.test(readFileSync(new URL('../firmware/test/run.sh', 
     regFail.push('firmware/test/run.sh no longer runs tracker_checks_test');
 if (!/int dW = \(dult == DULT_SEPARATED\) \? W_TRACKER : W_DULT_NEAR;/.test(wwSrc))
     regFail.push('DULT near-owner split gone from the BLE scorer');
+// SmartTag: FD5A beeps only when the tag is away from its owner; FD59 (setup) lists.
+if (!/#define W_SMARTTAG_NEAR\s+60\b/.test(wwSrc) || !/if \(smartTagAway\(/.test(wwSrc) ||
+    !/if \(weight\) \*weight = W_SMARTTAG_NEAR;/.test(wwSrc) || !/confidence \+= trackerW;/.test(wwSrc))
+    regFail.push('SmartTag owner-state split gone from the BLE scorer (tags beside their owner would beep)');
 // v20: BLE name substrings anyone can type never beep alone as Flock, and
 // "fs_" (it matches "Chiefs_...") is gone.
 for (const m of wwSrc.matchAll(/addRule\("Flock BLE Name"[^;]*;/g))

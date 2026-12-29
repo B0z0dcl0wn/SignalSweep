@@ -863,6 +863,7 @@ static void ensureSignaturesFileExists() {
 #define W_BACON      70   // PorkChop BACON vendor IE (v24), Attack only
 #define W_DJI_DRONEID 60  // DJI DroneID vendor IE (v25): proves a DJI stack, not a flight
 #define W_FINDMY_DEVICE 60 // Find My from an iPhone/AirPods away from its owner (v25)
+#define W_SMARTTAG_NEAR 60 // SmartTag with its owner, just left behind, or in setup
 #define W_DULT_NEAR  60   // DULT fcb2 with the near-owner bit set, or too short to read (v26)
 #define W_INVOXIA    60   // Invoxia GPS tracker by name: the product, not a follow (v27)
 #define W_ATTACK 90   // attack-detector rows: above CONF_ALERT_MIN, generic beep
@@ -1536,6 +1537,8 @@ static bool bleFlockFsName(SWEEP_ADV* dev) {
 //                       distinct Tiles across our own captures.
 //   Samsung    0xFD5A registered (enrolled in offline finding, i.e. findable by
 //                       any Galaxy nearby) / 0xFD59 unregistered, still in setup.
+//                       FD5A says whether the owner is near (smartTagAway in
+//                       tracker_checks.h); only a tag away from its owner beeps.
 //   Google FMDN 0xFEAA service data, frame byte 0x40 normal / 0x41 "unwanted
 //                       tracking protection" — the tracker itself signalling it
 //                       may be following someone. Eddystone shares 0xFEAA with
@@ -1566,7 +1569,10 @@ static bool bleInvoxia(SWEEP_ADV* dev) {
     return invoxiaName(name.c_str());
 }
 
-static String bleTrackerNetwork(SWEEP_ADV* dev) {
+// `weight`, if given, gets the score: W_TRACKER, or 60 for a SmartTag that is
+// not away from its owner.
+static String bleTrackerNetwork(SWEEP_ADV* dev, int* weight = nullptr) {
+    if (weight) *weight = W_TRACKER;
     if (dev->getServiceDataCount() == 0) return String();
 
     std::string fmdn = dev->getServiceData(NimBLEUUID((uint16_t)0xFEAA));
@@ -1577,8 +1583,14 @@ static String bleTrackerNetwork(SWEEP_ADV* dev) {
         return String();   // an ordinary Eddystone beacon, not a tracker
     }
     if (dev->getServiceData(NimBLEUUID((uint16_t)0xFEED)).length() > 0) return "Tile Tracker";
-    if (dev->getServiceData(NimBLEUUID((uint16_t)0xFD5A)).length() > 0) return "Samsung SmartTag";
-    if (dev->getServiceData(NimBLEUUID((uint16_t)0xFD59)).length() > 0) return "Samsung SmartTag (setup)";
+    std::string smart = dev->getServiceData(NimBLEUUID((uint16_t)0xFD5A));
+    if (smartTagAway(reinterpret_cast<const uint8_t*>(smart.data()), smart.length()))
+        return "Samsung SmartTag (away from its owner)";
+    bool setup = smart.empty() && dev->getServiceData(NimBLEUUID((uint16_t)0xFD59)).length() > 0;
+    if (setup || !smart.empty()) {
+        if (weight) *weight = W_SMARTTAG_NEAR;
+        return setup ? "Samsung SmartTag (setup)" : "Samsung SmartTag (owner nearby)";
+    }
     return String();
 }
 
@@ -1842,7 +1854,8 @@ class WatchersScanCallbacks : public NimBLEAdvertisedDeviceCallbacks {
 
             // Protocol detectors (not signature rules): presence alone is a
             // strong, unambiguous match, so they set the category directly.
-            String trackerNet = bleTrackerNetwork(advertisedDevice);
+            int trackerW = 0;
+            String trackerNet = bleTrackerNetwork(advertisedDevice, &trackerW);
             bool dultPresent = false;
             DultState dult = bleDultState(advertisedDevice, &dultPresent);
             bool droneDecoded = false;
@@ -1871,9 +1884,9 @@ class WatchersScanCallbacks : public NimBLEAdvertisedDeviceCallbacks {
                     matchedCategory = "Tracker";
                 }
             } else if (trackerNet.length() > 0) {
-                confidence += W_TRACKER;
-                if (W_TRACKER > bestWeight) {
-                    bestWeight = W_TRACKER;
+                confidence += trackerW;
+                if (trackerW > bestWeight) {
+                    bestWeight = trackerW;
                     matchedRule = trackerNet;
                     matchedCategory = "Tracker";
                 }

@@ -1,4 +1,4 @@
-// Host-side tests for the v26 tracker checks (src/tracker_checks.h).
+// Host-side tests for the tracker checks (src/tracker_checks.h).
 // Layout from the IETF draft: service data after fcb2 = network ID, then a
 // byte whose bit 0 is the near-owner flag.
 #include "../src/tracker_checks.h"
@@ -15,6 +15,18 @@ int main() {
     assert(dultState(otherBits, sizeof(otherBits)) == DULT_SEPARATED);
     assert(dultState(oneByte, sizeof(oneByte)) == DULT_SHORT);
     assert(dultState(nullptr, 0) == DULT_SHORT);
+
+    // SmartTag: all eight states. The upper five bits must not matter.
+    for (int state = 0; state < 8; state++) {
+        const uint8_t plain[] = {(uint8_t)(0x10 | state), 0xAA};
+        const uint8_t noisy[] = {(uint8_t)(0xF8 | state)};
+        const bool away = state == 2 || state == 3;
+        assert(smartTagAway(plain, sizeof(plain)) == away);
+        assert(smartTagAway(noisy, sizeof(noisy)) == away);
+    }
+    const uint8_t offline[] = {0x12};
+    assert(!smartTagAway(offline, 0));        // empty: nothing to read
+    assert(!smartTagAway(nullptr, 0));
 
     // Invoxia: RF Sentinel's capture and its negative cases.
     assert(invoxiaName("LWT100_E7:24"));
