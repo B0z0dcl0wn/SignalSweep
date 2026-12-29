@@ -1107,8 +1107,8 @@ for (const call of defaults.match(/addRule\([^;]*\);/g) || []) {
     const hasLux = /0x0D53|0x01AB/i.test(call);
     if (hasFd5f !== hasLux) regFail.push(`glasses rule states fd5f/0x0D53 without the other: ${call.replace(/\s+/g, ' ')}`);
 }
-if (!/#define SIG_SCHEMA_VERSION 27\b/.test(wwSrc)) regFail.push('SIG_SCHEMA_VERSION not bumped to 27');
-if (!/\/\/   v27:/.test(wwSrc)) regFail.push('no v27 line in the SIG_SCHEMA_VERSION comment block');
+if (!/#define SIG_SCHEMA_VERSION 28\b/.test(wwSrc)) regFail.push('SIG_SCHEMA_VERSION not bumped to 28');
+if (!/\/\/   v28:/.test(wwSrc)) regFail.push('no v28 line in the SIG_SCHEMA_VERSION comment block');
 // v27: Invoxia lists, never beeps; FA:0B:BC decodes only ASTM type 0x0D.
 if (!/#define W_INVOXIA\s+60\b/.test(wwSrc)) regFail.push('Invoxia weight is no longer 60 (list only)');
 if (!/bool astmFrame = body\[b\+5\] == 0x0D;/.test(wwSrc) || !/if \(astmFrame && odidLen > 0\)/.test(wwSrc))

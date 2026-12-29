@@ -17,6 +17,9 @@ All notable changes to SignalSweep are recorded here.
 - **Renamed "Iteris (BlueTOAD roadside sensor)" to "Iteris roadside sensor".**
   BlueTOAD is TrafficCast's product (`50:0e:6d`), not Iteris's; `00:14:7b` is
   Iteris in the registry. The beep (Roadside surveillance) is unchanged.
+- These three touch the default rules file, so `SIG_SCHEMA_VERSION` bumps to 28:
+  a board regenerates its rules on the first boot after updating (as every
+  schema bump does), which resets any rules pushed from the app.
 
 ### Fixed -- Deauth detector no longer counts a router's retries
 

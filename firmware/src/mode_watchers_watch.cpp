@@ -195,7 +195,10 @@ static const char *SIG_FILE_PATH = "/data/signatures.json";
 //        digits + _, 60, built in; RF Sentinel field capture). fe04 renamed
 //        "Motorola Solutions device (Openpath door access?)". FA:0B:BC Remote
 //        ID is decoded only for vendor type 0x0D (China's 0xF0 lists).
-#define SIG_SCHEMA_VERSION 27
+//   v28: upstream scan 2026-12-28. Dropped Samsung 48:27:ea from flockOuis[]
+//        and Genetec 00:0a:b1 (GENETEC Corp of Japan, not Genetec Inc); renamed
+//        the 00:14:7b rule "Iteris roadside sensor" (BlueTOAD is TrafficCast's).
+#define SIG_SCHEMA_VERSION 28
 
 static SemaphoreHandle_t watchersMutex = NULL;
 static bool watchersRunning = false;
