@@ -863,7 +863,7 @@ static void ensureSignaturesFileExists() {
 #define W_BACON      70   // PorkChop BACON vendor IE (v24), Attack only
 #define W_DJI_DRONEID 60  // DJI DroneID vendor IE (v25): proves a DJI stack, not a flight
 #define W_FINDMY_DEVICE 60 // Find My from an iPhone/AirPods away from its owner (v25)
-#define W_SMARTTAG_NEAR 60 // SmartTag with its owner, just left behind, or in setup
+#define W_TAG_NEAR   60   // SmartTag / Google tag not away from its owner, or a phone
 #define W_DULT_NEAR  60   // DULT fcb2 with the near-owner bit set, or too short to read (v26)
 #define W_INVOXIA    60   // Invoxia GPS tracker by name: the product, not a follow (v27)
 #define W_ATTACK 90   // attack-detector rows: above CONF_ALERT_MIN, generic beep
@@ -1530,8 +1530,9 @@ static bool bleFlockFsName(SWEEP_ADV* dev) {
 // 0x0C Handoff (45), 0x03 AirPrint (16), 0x13 (11), 0x0F Nearby Action (7).
 // Which crowd-sourced finding network this advert belongs to, or "" for none.
 // Apple is handled separately (bleIsAirtag) because only Apple shares one
-// message type between trackers and ordinary phones. These three do not: a
-// phone never advertises them, so the service UUID alone is the detection.
+// message type between trackers and ordinary phones. Tile and Samsung do not:
+// the service UUID alone names them. Google phones do send FMDN frames, and the
+// Flags AD tells them from tags (fmdnPhone in tracker_checks.h).
 //
 //   Tile       0xFEED — the only thing that sends it is a Tile. Verified: 3
 //                       distinct Tiles across our own captures.
@@ -1569,8 +1570,8 @@ static bool bleInvoxia(SWEEP_ADV* dev) {
     return invoxiaName(name.c_str());
 }
 
-// `weight`, if given, gets the score: W_TRACKER, or 60 for a SmartTag that is
-// not away from its owner.
+// `weight`, if given, gets the score: W_TRACKER, or 60 for a SmartTag or Google
+// tag that is not away from its owner, and for a phone.
 static String bleTrackerNetwork(SWEEP_ADV* dev, int* weight = nullptr) {
     if (weight) *weight = W_TRACKER;
     if (dev->getServiceDataCount() == 0) return String();
@@ -1578,9 +1579,11 @@ static String bleTrackerNetwork(SWEEP_ADV* dev, int* weight = nullptr) {
     std::string fmdn = dev->getServiceData(NimBLEUUID((uint16_t)0xFEAA));
     if (fmdn.length() >= 1) {
         uint8_t frame = static_cast<uint8_t>(fmdn[0]);
-        if (frame == 0x41) return "Google Find My Tracker (unwanted-tracking mode)";
-        if (frame == 0x40) return "Google Find My Tracker";
-        return String();   // an ordinary Eddystone beacon, not a tracker
+        if (frame != 0x40 && frame != 0x41) return String();   // an ordinary Eddystone beacon
+        uint8_t flags = dev->getAdvFlags();
+        if (fmdnAway(frame, flags)) return "Google Find My tag (away from its owner)";
+        if (weight) *weight = W_TAG_NEAR;
+        return fmdnPhone(flags) ? "Google Find My (phone)" : "Google Find My tag (owner nearby)";
     }
     if (dev->getServiceData(NimBLEUUID((uint16_t)0xFEED)).length() > 0) return "Tile Tracker";
     std::string smart = dev->getServiceData(NimBLEUUID((uint16_t)0xFD5A));
@@ -1588,7 +1591,7 @@ static String bleTrackerNetwork(SWEEP_ADV* dev, int* weight = nullptr) {
         return "Samsung SmartTag (away from its owner)";
     bool setup = smart.empty() && dev->getServiceData(NimBLEUUID((uint16_t)0xFD59)).length() > 0;
     if (setup || !smart.empty()) {
-        if (weight) *weight = W_SMARTTAG_NEAR;
+        if (weight) *weight = W_TAG_NEAR;
         return setup ? "Samsung SmartTag (setup)" : "Samsung SmartTag (owner nearby)";
     }
     return String();

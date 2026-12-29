@@ -4,6 +4,19 @@ All notable changes to SignalSweep are recorded here.
 
 ## [Unreleased]
 
+### Fixed -- Google Find My beeps only for a tag away from its owner
+
+- **Android phones send the same `0xFEAA` frame as Google Find My tags**, so a
+  passing phone could beep as a tracker. The Bluetooth flags tell them apart:
+  `0x02` is a phone, `0x06` a tag. Phones are now listed at 60, never beeped.
+- **A tag beeps only in frame `0x41`**, sent once it has been away from its
+  owner. `0x40` (not separated yet) is listed at 60, like a SmartTag beside its
+  owner.
+- The cost: per AirGuard a tag switches to `0x41` after more than 4 hours, so a
+  freshly planted one shows in the list before it beeps.
+- A tag with missing or unexpected flags still counts as a tag. Values from
+  AirGuard's source (`GoogleFindMyNetwork.kt`); host-tested, no phone capture yet.
+
 ### Fixed -- A SmartTag beeps only when it is away from its owner
 
 - **Samsung SmartTags beeped in every state**, including on the keys of the

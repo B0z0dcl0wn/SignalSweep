@@ -32,6 +32,16 @@ static inline bool smartTagAway(const uint8_t* sd, size_t n) {
     return sd && n >= 1 && ((sd[0] & 0x07) == 2 || (sd[0] & 0x07) == 3);
 }
 
+// Google Find My (FMDN), service data 0xFEAA. Frame 0x41 = the tag has been away
+// from its owner (AirGuard: more than 4 hours), 0x40 = not yet. Android phones
+// send the same frames; the Flags AD tells them apart: 0x02 a phone, 0x06 a tag.
+// Missing or other flags count as a tag, so a real one is never hushed by them.
+// Source: seemoo-lab/AirGuard GoogleFindMyNetwork.kt (Apache-2.0, facts only).
+static inline bool fmdnPhone(uint8_t advFlags) { return advFlags == 0x02; }
+static inline bool fmdnAway(uint8_t frame, uint8_t advFlags) {
+    return frame == 0x41 && !fmdnPhone(advFlags);
+}
+
 // Invoxia GPS tracker (LTE-M / LoRa, cars and bikes): BLE name "LWT" + three
 // digits + "_", then the end of its own address, e.g. "LWT100_E7:24". It sends
 // no Find My / FMDN frame, so the name is all there is. Anchored: "MyLWT100_"

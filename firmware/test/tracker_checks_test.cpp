@@ -28,6 +28,14 @@ int main() {
     assert(!smartTagAway(offline, 0));        // empty: nothing to read
     assert(!smartTagAway(nullptr, 0));
 
+    // Google Find My: only a separated tag is away; a phone never is.
+    assert(fmdnAway(0x41, 0x06));
+    assert(fmdnAway(0x41, 0x00));             // no Flags AD: treat as a tag
+    assert(!fmdnAway(0x41, 0x02));            // phone
+    assert(!fmdnAway(0x40, 0x06));            // tag, not separated yet
+    assert(!fmdnAway(0x40, 0x02));
+    assert(fmdnPhone(0x02) && !fmdnPhone(0x06) && !fmdnPhone(0x00));
+
     // Invoxia: RF Sentinel's capture and its negative cases.
     assert(invoxiaName("LWT100_E7:24"));
     assert(!invoxiaName("MyLWT100_E7:24"));   // anchored
