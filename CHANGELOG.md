@@ -4,6 +4,20 @@ All notable changes to SignalSweep are recorded here.
 
 ## [Unreleased]
 
+### Fixed -- Three mislabelled / wrong surveillance signatures
+
+- **Dropped Samsung `48:27:ea` from the Flock Wi-Fi OUI list.** It is Samsung
+  Electronics (TVs, phones), not among the 803 published Flock networks, and the
+  community list's own author rated it low confidence; upstream removed it on
+  2026-12-24. A Samsung device sending a wildcard probe no longer lists as a
+  Flock wildcard probe at 60.
+- **Dropped Genetec `00:0a:b1`.** The IEEE registry assigns it to GENETEC
+  Corporation, a Japanese company unrelated to Genetec Inc (the ALPR maker, whose
+  blocks `00:bf:15` / `0c:bf:15` we keep). Two more projects now exclude it.
+- **Renamed "Iteris (BlueTOAD roadside sensor)" to "Iteris roadside sensor".**
+  BlueTOAD is TrafficCast's product (`50:0e:6d`), not Iteris's; `00:14:7b` is
+  Iteris in the registry. The beep (Roadside surveillance) is unchanged.
+
 ### Fixed -- Deauth detector no longer counts a router's retries
 
 - **A deauth tells a device to drop off Wi-Fi; if it does not answer, the router

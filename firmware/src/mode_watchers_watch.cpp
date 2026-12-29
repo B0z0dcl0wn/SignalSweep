@@ -398,14 +398,16 @@ static void ensureSignaturesFileExists() {
             // f8:a2:d6 was dropped at v6 — upstream field-demoted it in the
             // 2026-07-16 revision after it was observed hitting a Sony Media
             // Player. 14:b5:cd was added in that same revision.
-            // Annotated, not removed (it is the community's published list):
-            // b8:35:32 is not in the IEEE registry; 48:27:ea is Samsung.
+            // b8:35:32 stays, annotated (it is the community's published
+            // list): not in the IEEE registry. 48:27:ea (Samsung TVs/phones)
+            // was dropped 2026-12-28 -- upstream removed it 2026-12-24 and it is
+            // not among the 803 published Flock networks.
             const char* flockOuis[] = {
                 "70:c9:4e", "3c:91:80", "d8:f3:bc", "80:30:49", "b8:35:32",
                 "14:5a:fc", "74:4c:a1", "08:3a:88", "9c:2f:9d", "c0:35:32", "94:08:53",
                 "e4:aa:ea", "f4:6a:dd", "24:b2:b9", "00:f4:8d", "d0:39:57",
                 "e8:d0:fc", "e0:4f:43", "b8:1e:a4", "70:08:94", "58:8e:81", "ec:1b:bd",
-                "58:00:e3", "90:35:ea", "5c:93:a2", "64:6e:69", "48:27:ea", "14:b5:cd",
+                "58:00:e3", "90:35:ea", "5c:93:a2", "64:6e:69", "14:b5:cd",
                 "04:0d:84", "1c:34:f1", "38:5b:44", "94:34:69",
                 "b4:e3:f9", "f0:82:c0", "e0:0a:f6"
             };
@@ -538,7 +540,8 @@ static void ensureSignaturesFileExists() {
             // A registered prefix costs nothing if it is never heard.
             // Genetec AutoVu/Sharp are plate readers: "ALPR" routes the row to
             // the Cameras tab and the ALPR beep.
-            addRule("Genetec (AutoVu / Sharp)", "Genetec ALPR", "00:0a:b1", "", "", "", 70);
+            // 00:0a:b1 dropped 2026-12-28: it is GENETEC Corporation (Japan),
+            // unrelated to Genetec Inc; two upstreams exclude it (open since 12-14).
             addRule("Genetec (AutoVu / Sharp)", "Genetec ALPR", "00:bf:15", "", "", "", 70);
             addRule("Genetec (AutoVu / Sharp)", "Genetec ALPR", "0c:bf:15", "", "", "", 70);
             // Neology: plate readers and toll/registration RFID readers.
@@ -550,7 +553,7 @@ static void ensureSignaturesFileExists() {
             addRule("Digital Ally camera", "Digital Ally body cam", "00:23:bd", "", "", "", 70);
             // Roadside Bluetooth travel-time sensors: they log passing phones
             // and cars by address. Road agencies own them, consumers do not.
-            addRule("Iteris (BlueTOAD roadside sensor)", "Roadside surveillance", "00:14:7b", "", "", "", 70);
+            addRule("Iteris roadside sensor", "Roadside surveillance", "00:14:7b", "", "", "", 70);
             addRule("BLIP Systems (BlipTrack sensor)", "Roadside surveillance", "00:0e:a5", "", "", "", 70);
             // v19, from datafx/alpr_detector's police-vendor table (GPL-3.0),
             // re-checked against the IEEE files. A prefix may be a sub-block

@@ -1054,7 +1054,7 @@ const OUI_OWNER = {
     'Verkada camera': 'Verkada',
     'Avigilon Alta device': 'Avigilon Alta',
     'Axis Communications camera': 'Axis Communications',
-    'Iteris (BlueTOAD roadside sensor)': 'Iteris',
+    'Iteris roadside sensor': 'Iteris',
     'BLIP Systems (BlipTrack sensor)': 'BLIP Systems',
     'Utility Inc. (BodyWorn) camera': 'Utility', 'VIEVU camera': 'VIEVU',
     'Digital Barriers camera': 'Digital Barriers', 'Zepcam camera': 'Zepcam',
