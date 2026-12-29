@@ -639,12 +639,15 @@ if (!/if\s*\(sig\.category == "Flock Safety"\) flockOui = true;/.test(fw)) flock
 // The Lite-On IE fingerprint bytes, in order: 50 6f 9a 16 03 01 03 at elen 7.
 if (!/elen == 7[\s\S]{0,200}0x50[\s\S]{0,60}0x6F[\s\S]{0,60}0x9A[\s\S]{0,60}0x16[\s\S]{0,40}0x03[\s\S]{0,40}0x01[\s\S]{0,40}0x03/.test(fw))
     flockFail.push('Lite-On IE-sig bytes (50 6f 9a 16 03 01 03 / elen 7) not found in order');
-// The only SSID Flock firmware builds is "Flock-" + 6 chars (WifiApService,
-// 2026-09-21 dump). A substring rule ("fs_", "pigvision") beeps at "Chiefs_Guest":
-// a Ubiquiti AP logged as ALPR on a 2026-09-25 drive.
-const ssidRule = (fw.match(/if \(!ssidHit &&[\s\S]{0,200}?\)\) \{/) || [''])[0];
+// The only SSID Flock firmware builds is "Flock-" + 6 hex digits (WifiApService,
+// 2026-09-21 dump); any 6 characters also matched "Flock-family". A substring
+// rule ("fs_", "pigvision") beeps at "Chiefs_Guest": a Ubiquiti AP logged as ALPR
+// on a 2026-09-25 drive.
+const ssidRule = (fw.match(/if \(!ssidHit &&[^{]*\{/) || [''])[0];
 if (!/startsWith\("flock-"\)/.test(ssidRule) || !/length\(\) == 12/.test(ssidRule))
     flockFail.push('Flock SSID rule must be the "flock-" prefix at exactly 12 chars');
+if (!/strspn\(ssidStr\.c_str\(\) \+ 6, "0123456789abcdef"\) == 6/.test(ssidRule))
+    flockFail.push('Flock SSID rule must require 6 hex digits after "flock-" -- "Flock-family" is not a camera');
 if (/indexOf\(/.test(ssidRule)) flockFail.push('Flock SSID rule matches a substring again (fs_/pigvision) -- false positives on ordinary networks');
 
 // Associated clients (data frames, filter off only): client-sent frames only

@@ -4,6 +4,17 @@ All notable changes to SignalSweep are recorded here.
 
 ## [Unreleased]
 
+### Fixed -- "Flock-family" is not a camera
+
+- **The Flock network-name rule now needs six hex digits after `Flock-`.** It
+  took any six characters, so "Flock-family", "Flock-camera" or "Flock-Sierra"
+  would beep as an ALPR. The rule checked only the length because the firmware dump
+  shows the name ends in the last 6 characters of the camera's MAC, but not
+  whether those include colons. Flock-You-Android (6feee72, 2026-12-24) went
+  through the published drive data and reports all 803 Flock networks as `Flock-`
+  plus six plain hex digits, and in 780 the digits are the end of the BSSID.
+  Any other name is now ignored, not listed. `app/selftest.js` pins it.
+
 ## [0.14.1] — 2026-12-26 — Ask once
 
 ### Changed -- Receive-only says how to get back in without opening the case

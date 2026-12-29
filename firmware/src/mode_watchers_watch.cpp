@@ -2595,12 +2595,14 @@ static void watchersWifiPromiscuousCallback(void* buf, wifi_promiscuous_pkt_type
                     // "flock-" as a PREFIX: the Falcon's own hotspot is "Flock-" +
                     // the MAC's last 6 chars (WifiApService, 2026-09-21 firmware
                     // dump), and a bare substring matched home routers named
-                    // "FlockNation" (TP-Link, in our own captures). Exactly 12
-                    // chars because the suffix's colon format is unconfirmed but
-                    // its length is not. "fs_" / "pigvision" were BLE *name*
+                    // "FlockNation" (TP-Link, in our own captures). The six are
+                    // plain hex, no colons: all 803 Flock networks in published
+                    // drive data (Flock-You-Android 6feee72), so "Flock-family"
+                    // is somebody's house. "fs_" / "pigvision" were BLE *name*
                     // patterns, never SSIDs: as substrings they matched
                     // "Chiefs_Guest" and logged a Ubiquiti AP as an ALPR.
-                    if (!ssidHit && ssidStr.length() == 12 && ssidStr.startsWith("flock-")) {
+                    if (!ssidHit && ssidStr.length() == 12 && ssidStr.startsWith("flock-") &&
+                        strspn(ssidStr.c_str() + 6, "0123456789abcdef") == 6) {
                         ssidHit = true;
                         wifiConfidence += W_WIFI_SSID;
                         if (W_WIFI_SSID > bestWeight) {
