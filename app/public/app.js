@@ -6088,12 +6088,32 @@
         function syncKeepAlive() {
             if (!isNativeApp() || !window.KeepAlive || keepAwakeHold) return;
             const text = !wantConnection ? '' : connectionType ? 'SignalSweep connected' : 'Looking for your SignalSweep';
-            if (text === keepAwake) return;
-            keepAwake = text;
-            (text ? window.KeepAlive.start({ text }) : window.KeepAlive.stop()).catch(e => {
+            // The board Android watches for while the phone sleeps. None on the
+            // cable: it would open a Bluetooth link beside it.
+            let addr = '';
+            if (connectionType !== 'USB') try { addr = (bleDevice && bleDevice.deviceId) || localStorage.getItem(LAST_DEVICE_KEY) || ''; } catch (e) {}
+            const key = text && text + addr;
+            if (key === keepAwake) return;
+            keepAwake = key;
+            (text ? window.KeepAlive.start({ text, addr }) : window.KeepAlive.stop()).catch(e => {
                 console.warn('keep-alive:', e);
                 keepAwake = null;   // refused off screen; tried again when the app is back
             });
+        }
+        // Our timers don't run while the phone sleeps (two tries in 15 minutes,
+        // measured), so Android's own Bluetooth watches and says when it's back.
+        let nearBusy = false;
+        async function boardNear() {
+            if (!wantConnection || connectionType || nearBusy) return;
+            nearBusy = true;
+            try {
+                await reconnectTry;   // one already under way joins the same link
+                if (!wantConnection || connectionType) return;
+                if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
+                reconnectDelay = 0;
+                reconnectTry = tryReconnect();
+                if (!(await reconnectTry)) scheduleReconnect();
+            } finally { nearBusy = false; }
         }
         // Android 13+. Once per phone; a refusal only hides the notification.
         function askNotify() {
@@ -6275,6 +6295,7 @@
             }
         }
 
+        if (isNativeApp() && window.KeepAlive) window.KeepAlive.addListener('near', boardNear);
         // Re-sync on foreground so a background/resume can't strand the UI.
         if (window.App) {
             window.App.addListener('appStateChange', (state) => {
@@ -6336,7 +6357,7 @@
                                      capResentSet: v => { capResent = v; }, cardCapRows, handleSdList, setConn: v => { connectionType = v; },
                                      capSetFocus, capSummarize, CAP_KINDS, CAP_MIX, capMixBucket, liveCapReset, capIngest,
                                      capIngestUsbLine, capApplyCardFrame, capRate, capPaintLive, liveCap: () => liveCap });
-            window.__lockT = () => ({ setOffScreen: v => { offScreen = v; }, setWant, syncKeepAlive, askNotify, updateConnectionUI, ingestTargets, clearLiveState, setHunt: m => { huntMac = m; }, known: m => !!liveMatches[m], lockPlan, onBoardLocked, pinOk, suggestPin, setPinUi, showTab, connectLastBoard, cancelReconnect, pairThisPhone, reopenUsbQuietly, connectWebBluetooth, friendlyError, setGatt: g => { gattServer = g; }, gotCfg: () => { cfgSeen = true; }, gotPair: p => { lastPair = p; }, currentSetting: () => currentSetting, tryReconnect, cfgSeen: () => cfgSeen, wantConnection: () => wantConnection,
+            window.__lockT = () => ({ boardNear, setOffScreen: v => { offScreen = v; }, setWant, syncKeepAlive, askNotify, updateConnectionUI, ingestTargets, clearLiveState, setHunt: m => { huntMac = m; }, known: m => !!liveMatches[m], lockPlan, onBoardLocked, pinOk, suggestPin, setPinUi, showTab, connectLastBoard, cancelReconnect, pairThisPhone, reopenUsbQuietly, connectWebBluetooth, friendlyError, setGatt: g => { gattServer = g; }, gotCfg: () => { cfgSeen = true; }, gotPair: p => { lastPair = p; }, currentSetting: () => currentSetting, tryReconnect, cfgSeen: () => cfgSeen, wantConnection: () => wantConnection,
                                       setLink: (d, want) => { bleDevice = d; connectionType = d ? 'BLE' : null; wantConnection = want; } });
             window.__signalsweepSelfTest = async function () {
                 const results = {};

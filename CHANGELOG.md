@@ -52,6 +52,11 @@ All notable changes to SignalSweep are recorded here.
   a hidden page dead after 60 s, service or not (61 updates, then none, while Bluetooth
   kept delivering), so `PocketWebView` doesn't tell it the window was hidden.
   Devices unheard for 10 minutes now leave the app's memory.
+  Coming back into range: a sleeping phone doesn't run the app's retry timer either (two
+  tries in 15 minutes, reconnected only when plugged in). The service now keeps a second,
+  idle Bluetooth client opened with `autoConnect`, so the phone's Bluetooth waits for the
+  board by itself and wakes the app. A phone on USB never sleeps, so only an unplugged
+  test shows this.
 - **Opening the app connects by itself** to the board used last. It used to pick up only
   a link Android still held and otherwise always showed the connect screen. If the
   board doesn't answer, that screen opens and the app keeps trying behind it. Picking

@@ -1903,6 +1903,20 @@ console.log('[signalsweep self-test] site survey live capture: ok');
         refuse = true; T.setWant(true); await tick(); said(); refuse = false;
         T.syncKeepAlive(); await tick(); expect('refused by Android, back on screen', 'Looking for your SignalSweep');
         T.cancelReconnect(); await tick(); said();
+        // Asleep, no timer runs: Android itself watches for the board and
+        // wakes us. Which board: ours, and none while on the cable.
+        const addrs = [], tried = [], start0 = global.KeepAlive.start;
+        global.KeepAlive.start = async o => { addrs.push(o.addr); };
+        localStorage.setItem('lastBleDeviceId', 'BELL');
+        T.setWant(true); await tick(); T.cancelReconnect(); await tick();
+        global.__capT().setConn('USB'); T.setWant(true); await tick(); T.cancelReconnect(); T.setLink(null, false); await tick();
+        if (addrs.join() !== 'BELL,') kf.push('board to watch for: ' + addrs.join());
+        global.BleClient = { isBonded: async () => false, getConnectedDevices: async () => [], disconnect: async () => {}, connect: async id => { tried.push(id); throw new Error('Connection timeout.'); } };
+        await T.boardNear(); if (tried.length) kf.push('woken by a board nobody wants');
+        T.setLink({ deviceId: 'BELL' }, true); await T.boardNear(); if (tried.length) kf.push('woken while already connected');
+        T.setLink(null, true); await Promise.all([T.boardNear(), T.boardNear()]);
+        if (tried.join() !== 'BELL') kf.push('board back in range: tried ' + tried.join());
+        T.cancelReconnect(); global.KeepAlive.start = start0; localStorage.removeItem('lastBleDeviceId'); await tick(); said();
         // Permission: once per phone, Bluetooth only, never over another popup.
         localStorage.removeItem('notifyAsked');
         const popup = global.document.getElementById('lock-info-modal').classList, vis = global.document.visibilityState;
@@ -1937,6 +1951,8 @@ console.log('[signalsweep self-test] site survey live capture: ok');
     for (const perm of ['POST_NOTIFICATIONS', 'FOREGROUND_SERVICE', 'FOREGROUND_SERVICE_CONNECTED_DEVICE']) if (!man.includes(`android.permission.${perm}"`)) kf.push('manifest: ' + perm);
     if (!/VISIBILITY_SECRET/.test(java)) kf.push('the notification shows on a locked screen');
     if (!/void onTaskRemoved\(/.test(java)) kf.push('swiping the app away must let go of the board');
+    if (!/connectGatt\(this, true,/.test(java) || !/PARTIAL_WAKE_LOCK/.test(java) || !/acquire\(\d+\)/.test(java) || !man.includes('android.permission.WAKE_LOCK"')) kf.push('a sleeping phone does not notice the board coming back');
+    if (!/void onDestroy\(\) \{[^}]*unwatch\(\);/.test(java)) kf.push('Disconnect leaves Android reconnecting by itself');
     if (/startForegroundService\(/.test(java)) kf.push('startForegroundService + a quick stop crashes the app; use startService');
     if (!/registerPlugin\(KeepAlive\.class\);[\s\S]*super\.onCreate/.test(src('./android/app/src/main/java/com/signalsweep/app/MainActivity.java'))) kf.push('KeepAlive is not registered before super.onCreate');
     if (kf.length) { console.log('FAIL: pocket link:', kf); process.exit(1); }

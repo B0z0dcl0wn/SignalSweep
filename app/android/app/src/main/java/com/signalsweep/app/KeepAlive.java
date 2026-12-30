@@ -8,17 +8,23 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
+import android.bluetooth.BluetoothGatt;
+import android.bluetooth.BluetoothGattCallback;
+import android.bluetooth.BluetoothManager;
+import android.bluetooth.BluetoothProfile;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
 import android.os.Build;
 import android.os.IBinder;
+import android.os.PowerManager;
 
 import androidx.core.app.NotificationCompat;
 import androidx.core.app.ServiceCompat;
 import androidx.core.content.ContextCompat;
 
+import com.getcapacitor.JSObject;
 import com.getcapacitor.PermissionState;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
@@ -37,13 +43,20 @@ public class KeepAlive extends Plugin {
     static final String CHANNEL = "link";
     static final int ID = 1;
     static volatile Watch running = null;
-    static volatile String text = "";
+    static volatile String text = "", addr = "";
+    static volatile KeepAlive plugin = null;
+
+    @Override
+    public void load() { plugin = this; }
+
+    void near() { notifyListeners("near", new JSObject()); }
 
     @PluginMethod
     public void start(PluginCall call) {
         text = call.getString("text", "SignalSweep");
+        addr = call.getString("addr", "");
         Watch w = running;
-        if (w != null) { w.show(); call.resolve(); return; }
+        if (w != null) { w.show(); w.watch(); call.resolve(); return; }
         // Android 14 throws on a connectedDevice service without this.
         if (Build.VERSION.SDK_INT >= 31 && ContextCompat.checkSelfPermission(getContext(),
                 Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
@@ -81,6 +94,53 @@ public class KeepAlive extends Plugin {
     }
 
     public static class Watch extends Service {
+        // A second, idle client on the board's link, opened with autoConnect:
+        // when the link drops, the phone's Bluetooth waits for the board by
+        // itself, with the CPU asleep, and this callback wakes us. app.js then
+        // joins the link that is already up.
+        // ponytail: switching Bluetooth off kills it until the next connect.
+        private BluetoothGatt gatt = null;
+        private String watching = "";
+        private PowerManager.WakeLock awake = null;
+
+        synchronized void watch() {
+            if (addr.equals(watching)) return;
+            unwatch();
+            if (addr.isEmpty()) return;
+            try {
+                gatt = getSystemService(BluetoothManager.class).getAdapter().getRemoteDevice(addr)
+                        .connectGatt(this, true, new BluetoothGattCallback() {
+                    @Override
+                    public void onConnectionStateChange(BluetoothGatt g, int status, int state) {
+                        if (state == BluetoothProfile.STATE_CONNECTED) {
+                            // Long enough for app.js to join and subscribe; after
+                            // that the board's own updates wake the phone.
+                            awake.acquire(25000);
+                            KeepAlive p = plugin;
+                            if (p != null) p.near();
+                        } else if (state == BluetoothProfile.STATE_DISCONNECTED) {
+                            try { g.connect(); } catch (SecurityException e) { /* permission taken away */ }
+                        }
+                    }
+                }, android.bluetooth.BluetoothDevice.TRANSPORT_LE);
+                watching = addr;
+            } catch (Exception e) {   // Bluetooth off, not allowed, or a bad address
+                gatt = null;
+            }
+        }
+
+        synchronized void unwatch() {
+            watching = "";
+            if (gatt != null) try { gatt.close(); } catch (SecurityException e) { /* gone anyway */ }
+            gatt = null;
+        }
+
+        @Override
+        public void onCreate() {
+            awake = getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "SignalSweep:link");
+            awake.setReferenceCounted(false);
+        }
+
         void show() {
             NotificationManager nm = getSystemService(NotificationManager.class);
             if (Build.VERSION.SDK_INT >= 26) nm.createNotificationChannel(
@@ -107,6 +167,7 @@ public class KeepAlive extends Plugin {
             try {
                 show();
                 running = this;
+                watch();
             } catch (Exception e) {   // the app left the screen in between
                 stopSelf();
             }
@@ -123,7 +184,11 @@ public class KeepAlive extends Plugin {
         }
 
         @Override
-        public void onDestroy() { running = null; }
+        public void onDestroy() {
+            running = null;
+            unwatch();
+            if (awake.isHeld()) awake.release();
+        }
 
         @Override
         public IBinder onBind(Intent intent) { return null; }
