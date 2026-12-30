@@ -4587,6 +4587,7 @@
                 }
                 await window.BleClient.createBond(addr, { timeout: 35000 });
                 rememberDevice(addr);
+                wantConnection = true;   // unplugging goes to Bluetooth by itself
                 requestConfig();
                 showToast('Paired. You can unplug now.');
             } catch (e) {
@@ -4602,7 +4603,7 @@
                 (ble ? 'You then have 2 minutes to pair again; after that you need the USB-C cable. ' : '') +
                 'If someone else knows the PIN, change it first.')) return;
             if (ble && !(await openPairing())) return;
-            if (ble) cancelReconnect();
+            cancelReconnect();
             sendCommand({ raw: 'CMD:FORGET' });
             if (ble) { await until(() => !connectionType, 3000); showLockInfo('stale'); }
             else showToast('Phones forgotten');
@@ -5785,7 +5786,13 @@
             if (usbPortId || connectionType) return;
             try {
                 const { devices } = await window.UsbSerial.listDevices();
-                if ((devices || []).some(d => d.vendorId === USB_VID_ESPRESSIF && d.hasPermission)) connectNativeUsb();
+                if ((devices || []).some(d => d.vendorId === USB_VID_ESPRESSIF && d.hasPermission)) {
+                    const want = wantConnection;
+                    cancelReconnect();   // not both links at once
+                    await connectNativeUsb();
+                    wantConnection = want;
+                    if (!connectionType) scheduleReconnect();
+                }
             } catch (e) {}
         }
 
@@ -6252,7 +6259,7 @@
                                      capResentSet: v => { capResent = v; }, cardCapRows, handleSdList, setConn: v => { connectionType = v; },
                                      capSetFocus, capSummarize, CAP_KINDS, CAP_MIX, capMixBucket, liveCapReset, capIngest,
                                      capIngestUsbLine, capApplyCardFrame, capRate, capPaintLive, liveCap: () => liveCap });
-            window.__lockT = () => ({ lockPlan, onBoardLocked, pinOk, suggestPin, setPinUi, showTab, connectLastBoard, cancelReconnect, currentSetting: () => currentSetting, tryReconnect, cfgSeen: () => cfgSeen, wantConnection: () => wantConnection,
+            window.__lockT = () => ({ lockPlan, onBoardLocked, pinOk, suggestPin, setPinUi, showTab, connectLastBoard, cancelReconnect, pairThisPhone, reopenUsbQuietly, gotPair: p => { lastPair = p; }, currentSetting: () => currentSetting, tryReconnect, cfgSeen: () => cfgSeen, wantConnection: () => wantConnection,
                                       setLink: (d, want) => { bleDevice = d; connectionType = d ? 'BLE' : null; wantConnection = want; } });
             window.__signalsweepSelfTest = async function () {
                 const results = {};
