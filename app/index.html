@@ -1276,6 +1276,11 @@
                     <span class="set-idx-t">Emissions<em>Receive&#8209;only: stop announcing itself</em></span>
                     <span class="set-idx-c">&rsaquo;</span>
                 </button>
+                <button class="set-idx" data-set="pin" id="set-idx-pin" hidden>
+                    <span class="set-idx-i"><svg class="ico" aria-hidden="true"><use href="#i-lock"/></svg></span>
+                    <span class="set-idx-t">Board PIN<span class="set-sum" id="pin-summary"></span><em>Choose which phones can connect</em></span>
+                    <span class="set-idx-c">&rsaquo;</span>
+                </button>
                 <button class="set-idx" data-set="device">
                     <span class="set-idx-i"><svg class="ico" aria-hidden="true"><use href="#i-tag"/></svg></span>
                     <span class="set-idx-t">Device identity<em>Name and BLE address</em></span>
@@ -1486,6 +1491,28 @@
                 </div>
                 </section>
 
+                <section class="set-page" id="setp-pin" data-title="Board PIN" hidden>
+                <div id="pin-on" hidden>
+                    <h3 class="set-label" id="pin-phones"></h3>
+                    <div class="btn-row">
+                        <button class="ctrl-btn" onclick="addPhone()">Add a phone</button>
+                        <button class="ctrl-btn" id="pin-pair-this" onclick="pairThisPhone()" hidden>Pair this phone</button>
+                    </div>
+                    <div class="btn-row">
+                        <button class="ctrl-btn" onclick="changePin()">Change PIN</button>
+                        <button class="ctrl-btn" onclick="forgetPhones()">Forget all phones</button>
+                        <button class="ctrl-btn" onclick="turnPinOff()">Turn PIN off</button>
+                    </div>
+                </div>
+                <div id="pin-form">
+                    <h3 class="set-label" id="pin-form-title">Set a PIN</h3>
+                    <input class="pin-input" id="cfg-pin1" type="password" inputmode="numeric" maxlength="6" autocomplete="off" aria-label="Six digits" placeholder="6 digits">
+                    <input class="pin-input" id="cfg-pin2" type="password" inputmode="numeric" maxlength="6" autocomplete="off" aria-label="Same six digits again" placeholder="Again" onkeydown="if(event.key==='Enter')savePin()">
+                    <button class="ctrl-btn on" id="pin-save" style="width:100%;" onclick="savePin()">Set PIN</button>
+                </div>
+                <p class="set-note" id="pin-note" style="margin-top:0.75rem"></p>
+                </section>
+
                 <section class="set-page" id="setp-device" data-title="Device identity" hidden>
                 <h3 class="set-label">Device identity</h3>
                 <p class="set-note">
@@ -1498,6 +1525,7 @@
                         <span class="set-warn">
                             Breaks silent auto&#8209;reconnect. The phone remembers the device by its address, so after every reboot you must pick it from the dialog again &mdash; no use on a dash mount.
                         </span>
+                        <span class="set-warn" id="randmac-pin" hidden>Turn off the Board PIN first.</span>
                     </span>
                 </label>
                 <button class="ctrl-btn" style="width:100%;" onclick="saveIdentity()">Save &amp; restart device</button>
@@ -1663,7 +1691,7 @@
         </div>
     </div>
 
-    <!-- A PIN-locked board refused this phone. Text and button come from LOCK_INFO. -->
+    <!-- Pairing messages. Text and buttons come from showPairInfo(). -->
     <div class="modal-overlay" id="lock-info-modal">
         <div class="modal-card">
             <button class="modal-close-btn" onclick="this.closest('.modal-overlay').classList.remove('active')">&times;</button>

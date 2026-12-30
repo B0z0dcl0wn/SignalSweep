@@ -1658,6 +1658,8 @@
                 // A PIN-locked board sends this and nothing else until we prove
                 // ourselves.
                 if (data.locked) { onBoardLocked(data); return; }
+                if (data.pair) { lastPair = data.pair; return; }   // reply to CMD:PAIR
+                if (data.pinerr) { lastPinErr = data.pinerr; return; }
                 // Capture progress / completion frame ({"cap":{...}}).
                 if (data.cap) { capOnFrame(data.cap); return; }
                 // Alert-log readback header / done frame ({"logrd":{...}}).
@@ -3435,8 +3437,9 @@
             const rndEl  = document.getElementById('cfg-randmac');
             if (nameEl && typeof cfg.ble_name === 'string') nameEl.value = cfg.ble_name;
             if (rndEl) rndEl.checked = !!cfg.rand_mac;
-            pinOn = typeof cfg.pin === 'boolean' ? cfg.pin : null;
-            pinPhones = typeof cfg.phones === 'number' ? cfg.phones : null;
+            devRandMac = !!cfg.rand_mac;
+            setPinUi(cfg.pin, cfg.phones);
+            suggestPin();
             authFails = 0;
             setRxOnlyUi(!!cfg.rx_only);
             setRadioUi(cfg);
@@ -4421,6 +4424,7 @@
         }
 
         const LOCK_INFO = {
+            // title, text, button, what it does
             locked: ['This board is locked', "This board is locked. Plug it into this phone with USB-C to pair, or use Add a phone on a phone that's already paired.",
                      'Connect with USB-C', () => connectUsb()],
             stale: ['Pair again', 'This board no longer knows this phone. Forget it in Bluetooth settings, then pair again.',
@@ -4430,15 +4434,179 @@
             cancelReconnect();
             authFails = 0;   // the next Connect is a fresh try
             disconnectDevice();
+            showPairInfo(...LOCK_INFO[kind]);
+        }
+        // One button (none if `label` is empty) and Close.
+        function showPairInfo(title, text, label, act) {
             const modal = document.getElementById('lock-info-modal');
             if (!modal) return;
-            const [title, text, label, act] = LOCK_INFO[kind];
             document.getElementById('lock-info-title').textContent = title;
             document.getElementById('lock-info-text').textContent = text;
             const btn = document.getElementById('lock-info-act');
+            btn.hidden = !label;
             btn.textContent = label;
             btn.onclick = () => { modal.classList.remove('active'); act(); };
             modal.classList.add('active');
+        }
+
+        // ---- Settings > Board PIN ----
+        let devRandMac = false, pinChanging = false, lastPair = null, lastPinErr = null;
+        const isNativeApp = () => !!(window.Capacitor && window.Capacitor.isNativePlatform());
+        const nap = ms => new Promise(r => setTimeout(r, ms));
+        async function until(test, ms) {
+            for (const end = Date.now() + ms; Date.now() < end; await nap(100)) if (test()) return true;
+            return !!test();
+        }
+
+        // Painted from CMD:CFG only. null = not connected, or older firmware.
+        function setPinUi(on, phones) {
+            pinOn = typeof on === 'boolean' ? on : null;
+            pinPhones = typeof phones === 'number' ? phones : null;
+            if (!pinOn) pinChanging = false;
+            paintPin();
+        }
+        function paintPin() {
+            const page = document.getElementById('setp-pin');
+            if (!page) return;
+            document.getElementById('set-idx-pin').hidden = pinOn === null;
+            if (pinOn === null) {
+                for (const id of ['cfg-pin1', 'cfg-pin2']) document.getElementById(id).value = '';
+                if (currentSetting === 'pin') showSetting(null);
+            }
+            const form = !pinOn || pinChanging, blocked = !pinOn && devRandMac;
+            document.getElementById('pin-summary').textContent = pinOn ? 'On' : 'Off';
+            document.getElementById('pin-on').hidden = !pinOn;
+            document.getElementById('pin-phones').textContent = 'Phones paired: ' + (pinPhones || 0) + ' of 3';
+            document.getElementById('pin-pair-this').hidden = !(connectionType === 'USB' && isNativeApp());
+            document.getElementById('pin-form').hidden = !form;
+            document.getElementById('pin-form-title').textContent = pinOn ? 'New PIN' : 'Set a PIN';
+            document.getElementById('pin-save').disabled = blocked;
+            document.getElementById('pin-note').textContent = blocked ? 'Turn off the random Bluetooth address first.'
+                : pinChanging ? 'Phones already paired stay paired.'
+                : 'Only phones you pair can connect. Your phone and the board both keep a record of the pairing.';
+            document.getElementById('cfg-randmac').disabled = !!pinOn;
+            document.getElementById('randmac-pin').hidden = !pinOn;
+        }
+        function changePin() { pinChanging = !pinChanging; paintPin(); }
+
+        // Once per board, and only on a link a stranger could also make.
+        function suggestPin() {
+            const id = bleDevice && bleDevice.deviceId;
+            if (pinOn !== false || devRandMac || connectionType !== 'BLE' || !id) return;
+            try {
+                const seen = JSON.parse(localStorage.getItem('pinHinted') || '[]');
+                if (seen.includes(id)) return;
+                localStorage.setItem('pinHinted', JSON.stringify(seen.concat(id).slice(-20)));
+            } catch (e) { return; }
+            showToast('Anyone nearby can connect to this board. Set a PIN in Settings.', 'lock');
+        }
+
+        // Same rule as pinValid() on the board.
+        const pinOk = p => /^\d{6}$/.test(p) && !/^(\d)\1{5}$/.test(p) && p !== '123456';
+
+        async function savePin() {
+            const a = document.getElementById('cfg-pin1'), b = document.getElementById('cfg-pin2');
+            const pin = a.value.trim();
+            if (!/^\d{6}$/.test(pin)) { showToast('A PIN is six digits.', 'alert'); return; }
+            if (!pinOk(pin)) { showToast('That one is too easy to guess. Pick another.', 'alert'); return; }
+            if (pin !== b.value.trim()) { showToast("The two PINs don't match.", 'alert'); return; }
+            const wasOn = pinOn, link = connectionType;
+            if (!(await sendPin(pin))) return;
+            a.value = b.value = '';
+            pinChanging = false; paintPin();
+            if (wasOn) { showToast('PIN changed'); return; }
+            if (link === 'BLE' && isNativeApp()) { await pairThisLink(); return; }
+            showPairInfo('PIN set', link === 'BLE'
+                ? 'Now disconnect, connect again within 2 minutes, and type the PIN when your browser asks.'
+                : 'Now pair a phone: tap Pair this phone here on a phone, or Connect on another phone within 2 minutes.', '');
+        }
+        // True once the board itself says the PIN is in that state.
+        async function sendPin(pin) {
+            lastPinErr = null;
+            cfgSeen = false;
+            sendCommand({ pin });
+            await until(() => lastPinErr || (cfgSeen && pinOn === !!pin) || !connectionType, 5000);
+            if (cfgSeen && pinOn === !!pin && !lastPinErr) return true;
+            showToast(lastPinErr === 'bad pin' ? "The board didn't accept that PIN. Pick another."
+                : lastPinErr === 'random address' ? 'Turn off the random Bluetooth address first.'
+                : "The board didn't save the PIN. Try again.", 'alert');
+            return false;
+        }
+        // The first phone: pair the link we are already on.
+        async function pairThisLink() {
+            try {
+                await window.BleClient.createBond(bleDevice.deviceId, { timeout: 35000 });
+                requestConfig();
+                showToast('Paired. This phone connects by itself from now on.');
+            } catch (e) {
+                // Undo at once: Android drops the link seconds after a refused
+                // pairing, and an owner with no cable would be locked out.
+                if (await sendPin('')) showToast("Pairing didn't finish, so the PIN is still off. Try again.", 'alert');
+                else showToast('Pairing failed. Tap Connect and type the PIN within 2 minutes.', 'alert');
+            }
+        }
+        // Open the board's 2-minute pairing window. Its reply, or null.
+        async function openPairing() {
+            lastPair = null;
+            sendCommand({ raw: 'CMD:PAIR' });
+            await until(() => lastPair, 4000);
+            if (lastPair && !lastPair.err) return lastPair;
+            showToast(!lastPair ? "The board didn't answer. Try again."
+                : lastPair.err === 'receive-only' ? 'Turn off receive-only first, in Emissions.' : 'Set a PIN first.', 'alert');
+            return null;
+        }
+        async function addPhone() {
+            const ble = connectionType === 'BLE';
+            if (!(await openPairing())) return;
+            if (ble) { cancelReconnect(); await disconnectDevice(); }
+            showPairInfo('Add a phone', (ble ? 'This phone let go of the board. ' : '') +
+                'On the new phone, tap Connect within 2 minutes and type the PIN.' +
+                (ble ? " Tap Connect here when you're done." : ''), '');
+        }
+        // Over the cable: the board hands us its Bluetooth address, and the
+        // pairing runs beside the cable session, which must survive it.
+        async function pairThisPhone() {
+            let addr = null;
+            try {
+                await window.BleClient.initialize({ androidNeverForLocation: true });
+                const p = await openPairing();
+                if (!p) return;
+                addr = p.addr;
+                const known = await window.BleClient.isBonded(addr);
+                let dropped = false;
+                for (let i = 0; ; i++) {   // a first connect often fails for no reason
+                    try { dropped = false; await window.BleClient.connect(addr, () => { dropped = true; }); break; }
+                    catch (e) { if (i >= 3) throw e; await nap(700); }
+                }
+                if (known) {
+                    await nap(1500);   // Android hangs up at once if the board forgot us
+                    if (dropped) { showPairInfo(...LOCK_INFO.stale); return; }
+                }
+                await window.BleClient.createBond(addr, { timeout: 35000 });
+                rememberDevice(addr);
+                requestConfig();
+                showToast('Paired. You can unplug now.');
+            } catch (e) {
+                console.warn('pairThisPhone:', e);
+                showToast("Pairing didn't finish. Tap Pair this phone to try again.", 'alert');
+            } finally {
+                if (addr) try { await window.BleClient.disconnect(addr); } catch (e) {}
+            }
+        }
+        async function forgetPhones() {
+            const ble = connectionType === 'BLE';
+            if (!confirm('Forget every paired phone, this one too? ' +
+                (ble ? 'You then have 2 minutes to pair again; after that you need the USB-C cable. ' : '') +
+                'If someone else knows the PIN, change it first.')) return;
+            if (ble && !(await openPairing())) return;
+            if (ble) cancelReconnect();
+            sendCommand({ raw: 'CMD:FORGET' });
+            if (ble) { await until(() => !connectionType, 3000); showLockInfo('stale'); }
+            else showToast('Phones forgotten');
+        }
+        async function turnPinOff() {
+            if (!confirm('Turn the PIN off? Anyone nearby will be able to connect to this board.')) return;
+            if (await sendPin('')) showToast('PIN is off');
         }
 
         // The phone sets the board's clock on every connect, so "off by" here
@@ -5964,7 +6132,7 @@
             const ras = document.getElementById('row-act-modal');
             if (ras) ras.classList.remove('active');   // its row is gone with liveMatches
             lockCh = 0; paintLock();
-            pinOn = null; pinPhones = null;
+            setPinUi(null);
             devFw = null; fwBarDismissed = false; paintVersion();   // per board, like the ignore list
             // A readback in flight will never complete once the link is gone --
             // fail it now rather than leave the promise hanging and lock out the
@@ -6075,7 +6243,7 @@
                                      capResentSet: v => { capResent = v; }, cardCapRows, handleSdList, setConn: v => { connectionType = v; },
                                      capSetFocus, capSummarize, CAP_KINDS, CAP_MIX, capMixBucket, liveCapReset, capIngest,
                                      capIngestUsbLine, capApplyCardFrame, capRate, capPaintLive, liveCap: () => liveCap });
-            window.__lockT = () => ({ lockPlan, onBoardLocked, tryReconnect, cfgSeen: () => cfgSeen, wantConnection: () => wantConnection,
+            window.__lockT = () => ({ lockPlan, onBoardLocked, pinOk, tryReconnect, cfgSeen: () => cfgSeen, wantConnection: () => wantConnection,
                                       setLink: (d, want) => { bleDevice = d; connectionType = d ? 'BLE' : null; wantConnection = want; } });
             window.__signalsweepSelfTest = async function () {
                 const results = {};

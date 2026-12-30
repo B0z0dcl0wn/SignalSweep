@@ -1808,6 +1808,30 @@ else {
 if (capFail.length) { console.log('FAIL: capture:', capFail); process.exit(1); }
 console.log('[signalsweep self-test] site survey live capture: ok');
 
+// Settings > Board PIN.
+{
+    const pf = [], fn = n => (appSrc.match(new RegExp('function ' + n + '\\([\\s\\S]*?\\r?\\n        \\}\\r?\\n')) || [''])[0];
+    const page = (htmlSrc.match(/<section class="set-page" id="setp-pin"[\s\S]*?<\/section>/) || [''])[0];
+    const paints = (appSrc.match(/(?<!function )setPinUi\([^)]*\)/g) || []).sort().join();
+    if (paints !== 'setPinUi(cfg.pin, cfg.phones),setPinUi(null)') pf.push('setPinUi is painted by something other than CFG and disconnect: ' + paints);
+    if (!/<button class="set-idx" data-set="pin" id="set-idx-pin" hidden>/.test(htmlSrc)) pf.push('the Board PIN row must start hidden');
+    if (!/getElementById\('set-idx-pin'\)\.hidden = pinOn === null/.test(fn('paintPin'))) pf.push('the row must hide on a board that reports no pin');
+    const handlers = [...page.matchAll(/onclick="(\w+)\(/g)].map(m => m[1]);
+    for (const h of ['savePin', 'addPhone', 'pairThisPhone', 'forgetPhones', 'turnPinOff']) if (!handlers.includes(h)) pf.push('no button calls ' + h + '()');
+    for (const h of handlers) if (!new RegExp('function ' + h + '\\(').test(appSrc)) pf.push('onclick names a missing function: ' + h);
+    for (const m of appSrc.matchAll(/localStorage\.setItem\(([^\n]*)/g)) if (/cfg-pin|\bpin\b/.test(m[1])) pf.push('the PIN may reach localStorage: ' + m[1]);
+    if (/onDeviceDisconnected/.test(fn('pairThisPhone'))) pf.push('pairThisPhone() must not tear down the cable session');
+    for (const f of ['forgetPhones', 'turnPinOff']) if (!/confirm\(/.test(fn(f))) pf.push(f + '() must ask first');
+    if (!/if \(ble && !\(await openPairing\(\)\)\) return;[\s\S]*CMD:FORGET/.test(fn('forgetPhones'))) pf.push('forgetting over Bluetooth must open pairing first, or the owner is locked out');
+    if (!/catch \(e\) \{[^}]*if \(await sendPin\(''\)\)/.test(fn('pairThisLink'))) pf.push('a failed first pairing must turn the PIN back off');
+    // The app's idea of a good PIN is the board's.
+    if (typeof global.__lockT !== 'function' || !global.__lockT().pinOk) pf.push('pinOk missing');
+    else for (const [p, want] of [['482913', true], ['012345', true], ['123456', false], ['111111', false], ['12345', false], ['1234567', false], ['12a456', false], ['', false]])
+        if (global.__lockT().pinOk(p) !== want) pf.push(`pinOk('${p}') is not ${want}`);
+    if (pf.length) { console.log('FAIL: Board PIN page:', pf); process.exit(1); }
+    console.log('[signalsweep self-test] Board PIN page: ok');
+}
+
 // PIN-locked board: what the app does when the board says {"locked":true}.
 {
     const lk = [], body = re => (appSrc.match(re) || [''])[0];
@@ -1854,7 +1878,7 @@ console.log('[signalsweep self-test] site survey live capture: ok');
     if (!/cancelReconnect\(\)/.test(body(/function showLockInfo\([\s\S]*?\r?\n        \}\r?\n/))) lk.push('showLockInfo must stop reconnecting');
     const start = body(/const RX_MSG_START = .*/);
     for (const k of ['locked', 'pair', 'pinerr']) if (!start.includes(k)) lk.push('RX_MSG_START does not know ' + k);
-    if (!/pinOn = null; pinPhones = null;/.test(body(/function clearLiveState\(\) \{[\s\S]*?\r?\n        \}\r?\n/))) lk.push('the last board\'s PIN state survives a disconnect');
+    if (!/setPinUi\(null\)/.test(body(/function clearLiveState\(\) \{[\s\S]*?\r?\n        \}\r?\n/))) lk.push('the last board\'s PIN state survives a disconnect');
     for (const t of ["This board is locked. Plug it into this phone with USB-C to pair, or use Add a phone on a phone that's already paired.",
                      'This board no longer knows this phone. Forget it in Bluetooth settings, then pair again.',
                      "Pairing didn't finish. Tap Connect to try again."])
