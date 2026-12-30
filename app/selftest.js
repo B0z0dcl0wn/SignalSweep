@@ -201,6 +201,8 @@ console.log('[signalsweep self-test] app reads every CMD:CFG field: ok');
     if (!/if \(pinAsked\) \{ pairDone\(pairWin\); bleScanExpectStop\(\); \}/.test(auth) || !/if \(bleScanExpect > 0\)[\s\S]*?else \{\n\s*bleScanRestarts\+\+;/.test(mm))
         pinFail.push('a pairing counts as a scan failure');
     if (!/void bleSerialTick\(\) \{\n    pairTick\(\);/.test(src)) pinFail.push('bleSerialTick() must run pairTick() first');
+    // NimBLE 1.4 (S3) re-advertises by itself after a disconnect unless told not to.
+    if (!src.includes('pServer->advertiseOnDisconnect(false);')) pinFail.push('going receive-only over Bluetooth makes the S3 advertise again');
     if (pinFail.length) { console.log('FAIL: PIN pairing:', pinFail); process.exit(1); }
     console.log('[signalsweep self-test] PIN pairing gates every BLE path: ok');
 }

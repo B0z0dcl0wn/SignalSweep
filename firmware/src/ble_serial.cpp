@@ -1383,6 +1383,7 @@ void bleSerialInit() {
 
     ble_hs_cfg.store_status_cb = onBondStore;
     pServer = NimBLEDevice::createServer();
+    pServer->advertiseOnDisconnect(false);   // 1.4 defaults to true, which undid receive-only
 #if CONFIG_IDF_TARGET_ESP32C5
     // NimBLE 2.x deletes a callbacks object it is handed unless told not to;
     // serverCallbacks is static, so deleting it would be a heap corruption.

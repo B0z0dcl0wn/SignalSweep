@@ -4,6 +4,14 @@ All notable changes to SignalSweep are recorded here.
 
 ## [Unreleased]
 
+### Fixed -- S3: receive-only advertised again after dropping the phone
+
+- Turning receive-only on from a phone over Bluetooth dropped the phone, then the
+  S3 went back to advertising, and the phone could reconnect. NimBLE 1.4 restarts
+  advertising after every disconnect by default, right after our own handler had
+  decided to stay quiet. A power cycle did go quiet. The C5's library defaults to off.
+- Now off on both boards (`advertiseOnDisconnect(false)`); selftest pins it.
+
 ### Added -- Board PIN: only your phones can connect
 
 - **Why:** anyone in Bluetooth range with the app could connect, read the list, mute
