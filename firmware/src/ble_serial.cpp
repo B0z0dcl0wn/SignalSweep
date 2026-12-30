@@ -12,6 +12,7 @@
 #include "mbedtls/base64.h"
 #include "mode_capture.h"
 #include "crash_report.h"
+#include "pair_policy.h"
 #include <NimBLEDevice.h>
 #include <ArduinoJson.h>
 #include <esp_log.h>
@@ -28,6 +29,7 @@
 // its own source tree but does not put that directory on the consumer include
 // path, so #include <host/ble_hs_id.h> does not resolve from src/.
 extern "C" int ble_hs_id_set_rnd(const uint8_t *rnd_addr);
+extern "C" int ble_store_util_delete_peer(const ble_addr_t *peer_id_addr);
 
 static const char *TAG = "BleSerial";
 
@@ -167,6 +169,31 @@ static volatile bool bleLongPending = false;
 #define BLE_RX_MAX          65536   // garbage with no newline is dropped, not hoarded
 #define BLE_ROUTE_INLINE_MAX 512    // longer lines run on loop(), not the host task
 
+// ---- PIN pairing ----------------------------------------------------------
+// With a PIN set, a phone pairs once (standard Bluetooth passkey entry) and
+// nothing else gets in. linkTrusted is the whole gate: onWrite() drops and
+// sendBleSerial() withholds everything until it is true. USB never asks -- a
+// cable in the board is ownership, and the way back in on a cased unit.
+static bool          pinOn = false;        // cached; NVS "sweep-ble"/"pin" is the truth at boot
+static uint32_t      pinCode = 0;
+static PairWindow    pairWin;              // when a new phone may pair (pair_policy.h)
+static volatile bool linkTrusted = false;
+static volatile bool pinAsked = false;     // the PIN prompt was raised on this link
+static volatile uint32_t linkSince = 0;
+
+// Flagged by the router and the NimBLE callbacks, done by pairTick() on loop():
+// they write NVS or start a pairing, and none of it belongs on the host task.
+static char          pinReq[7] = "";       // new PIN, "" = remove
+static volatile bool pinReqDue = false;
+static volatile bool pinReqViaBle = false;
+static volatile bool pairReq = false;      // CMD:PAIR
+static volatile bool pairReqViaBle = false;
+static volatile bool forgetReq = false;    // CMD:FORGET
+static volatile bool authReq = false;      // CMD:AUTH from an untrusted link
+static volatile bool lockedDue = false;    // an untrusted link sent something else
+static volatile bool badPeerDue = false;   // paired without the PIN: delete it
+static NimBLEAddress badPeer;
+
 // Set for one CMD:CFG reply when an {"ignore":mac} was refused because the
 // list is already at IGNORE_MAX -- the app toasts, then it clears itself.
 static bool ignoreFullOnce = false;
@@ -208,7 +235,7 @@ static volatile char     sdRmName[13]  = "";
 
 // Which transport the command being routed arrived on. Set by the BLE onWrite
 // callback around processIncomingCommand(); USB commands run on loop() with it
-// clear. Only used to size bulk lines, so a rare mix-up (a USB command routed
+// clear. Only used to size bulk lines (never for security), so a rare mix-up (a USB command routed
 // while a BLE write is in flight) just picks a different line size.
 static volatile bool cmdViaBle = false;
 // The NimBLE host task, recorded by onWrite. notifyChunk() may only wait
@@ -227,6 +254,9 @@ String getBleConfigJson() {
     // only, never the push; the app warns when its major.minor is ahead.
     doc["fw"] = SWEEP_FW_VERSION;
     doc["rand_mac"] = getRandomMacEnabled();
+    // Whether a PIN is set and how many phones are paired. Never the PIN.
+    doc["pin"] = pinOn;
+    doc["phones"] = NimBLEDevice::getNumBonds();
     // Operator state, so a phone connecting to a board that has been running
     // headless learns what it was already doing rather than assuming defaults.
     doc["hunt"] = getHuntTarget();
@@ -640,6 +670,49 @@ static void startNusAdvertising() {
 static uint32_t advWindowEndMs = 0;
 
 static void setRxOnly(bool quiet, bool announce);
+static void bleSendRaw(const String& data);
+
+// The only place a link becomes trusted: at once with no PIN set, otherwise
+// when the phone has proved the PIN (or a key it got by proving it before).
+static void trustLink() {
+    linkTrusted = true;
+    playConnectionChirp();
+    // Someone actually connected during the re-advertise window, so this is
+    // a deliberate un-quieting rather than a stray button press. Clear the
+    // flag properly instead of dropping the link when the window expires.
+    if (advWindowEndMs != 0) {
+        advWindowEndMs = 0;
+        setRxOnly(false, false);   // already chirped on connect
+    }
+}
+
+// Encryption came up, or a pairing failed. Encrypted alone proves nothing: a
+// phone that claims to have no keyboard pairs without ever seeing the PIN.
+static void linkSecured(bool encrypted, bool authenticated, const NimBLEAddress& peer) {
+    if (!pinOn) return;
+    if (encrypted && authenticated) {
+        if (pinAsked) { pairDone(pairWin); bleScanExpectStop(); }
+        if (!linkTrusted) trustLink();
+    } else {
+        if (pinAsked || encrypted) pairFail(pairWin);
+        if (encrypted) { badPeer = peer; badPeerDue = true; }
+    }
+    pinAsked = false;
+}
+
+// The code this board expects, asked for once per pairing. With the window
+// shut it is a fresh random one, so every new pairing fails.
+static uint32_t pairingCode() {
+    pinAsked = true;
+    return pinOn && pairIsOpen(pairWin, millis()) ? pinCode : esp_random() % 1000000;
+}
+
+// Bonding only while the window is open: a refused stranger must not be able
+// to push a real phone out of the library's three slots. Phones already
+// paired re-encrypt with their stored key and don't need it.
+static void applyPairSecurity(bool open) {
+    NimBLEDevice::setSecurityAuth(open, true, true);   // bond, PIN required, Secure Connections
+}
 
 class ServerCallbacks : public NimBLEServerCallbacks {
 #if CONFIG_IDF_TARGET_ESP32C5
@@ -647,17 +720,27 @@ class ServerCallbacks : public NimBLEServerCallbacks {
 #else
     void onConnect(NimBLEServer* pServer) override {
 #endif
+        linkSince = millis();
+        linkTrusted = false;
+        pinAsked = false;
         deviceConnected = true;
         ESP_LOGI(TAG, "BLE Client Connected");
-        playConnectionChirp();
-        // Someone actually connected during the re-advertise window, so this is
-        // a deliberate un-quieting rather than a stray button press. Clear the
-        // flag properly instead of dropping the link when the window expires.
-        if (advWindowEndMs != 0) {
-            advWindowEndMs = 0;
-            setRxOnly(false, false);   // already chirped on connect
-        }
+        if (!pinOn) trustLink();
     }
+
+    // NimBLE asks here only while its own stored passkey is the default, so
+    // never call setSecurityPasskey(). (It is also why 123456 is refused.)
+#if CONFIG_IDF_TARGET_ESP32C5
+    uint32_t onPassKeyDisplay() override { return pairingCode(); }
+    void onAuthenticationComplete(NimBLEConnInfo& connInfo) override {
+        linkSecured(connInfo.isEncrypted(), connInfo.isAuthenticated(), connInfo.getIdAddress());
+    }
+#else
+    uint32_t onPassKeyRequest() override { return pairingCode(); }
+    void onAuthenticationComplete(ble_gap_conn_desc* desc) override {
+        linkSecured(desc->sec_state.encrypted, desc->sec_state.authenticated, NimBLEAddress(desc->peer_id_addr));
+    }
+#endif
 
 #if CONFIG_IDF_TARGET_ESP32C5
     void onMTUChange(uint16_t MTU, NimBLEConnInfo& connInfo) override {
@@ -676,11 +759,15 @@ class ServerCallbacks : public NimBLEServerCallbacks {
         deviceConnected = false;
         negotiatedMtu = 23;   // next peer renegotiates from scratch
         bleRxBuf = "";        // a half-sent command must not prefix the next peer's
-        playDisconnectionChirp();
+        if (linkTrusted) playDisconnectionChirp();   // a refused stranger is not news
+        linkTrusted = false;
+        authReq = lockedDue = false;
         // THE trap. This call used to be unconditional, which means the instant
         // receive-only dropped the client the device advertised itself again —
         // going quiet would have been visibly, silently broken.
-        if (rxOnly) {
+        // The exception is a BOOT window still running: a stranger turned away
+        // must not use it up.
+        if (rxOnly && advWindowEndMs == 0) {
             ESP_LOGI(TAG, "BLE Client Disconnected - staying quiet (receive-only)");
             return;
         }
@@ -743,11 +830,121 @@ void openAdvertisingWindow() {
     advWindowEndMs = millis() + ADV_WINDOW_MS;
     triggerLedFlash(0, 120, 255, 400);
     playConnectionChirp();
-    startNusAdvertising();
+    // Never beside a live link: linkTrusted is one flag for one phone. The
+    // window outlives a refused stranger, and onDisconnect advertises again.
+    if (!deviceConnected) startNusAdvertising();
     ESP_LOGI(TAG, "Advertising window open for %u s", (unsigned)(ADV_WINDOW_MS / 1000));
 }
 
+// Everything PIN pairing does off the NimBLE host task.
+// Straight to the store: NimBLE 2.x's own bond delete refuses a phone that shared
+// its identity key while the board scans or advertises, which is always.
+static int erasePhone(const NimBLEAddress& a) {
+    ble_addr_t peer;
+    peer.type = a.getType();
+#if CONFIG_IDF_TARGET_ESP32C5
+    memcpy(peer.val, a.getVal(), sizeof(peer.val));
+#else
+    memcpy(peer.val, a.getNative(), sizeof(peer.val));
+#endif
+    return ble_store_util_delete_peer(&peer);
+}
+
+// All three slots full: the new phone replaces the oldest. The library's own
+// handler fails at this (S3: its lookup errors with more than one phone; C5:
+// refuses while scanning), and the new phone would work once, never saved.
+static int onBondStore(struct ble_store_status_event* e, void* arg) {
+    if (e->event_code == BLE_STORE_EVENT_OVERFLOW && NimBLEDevice::getNumBonds() > 0 &&
+        (e->overflow.obj_type == BLE_STORE_OBJ_TYPE_OUR_SEC || e->overflow.obj_type == BLE_STORE_OBJ_TYPE_PEER_SEC))
+        return erasePhone(NimBLEDevice::getBondedAddress(0));
+    return ble_store_util_status_rr(e, arg);
+}
+
+static void pairTick() {
+    bool drop = false;
+    if (pinReqDue) {
+        Preferences prefs;
+        bool ok = prefs.begin(BLE_ID_NVS_NS, false);
+        if (ok) {
+            if (pinReq[0]) ok = prefs.putString("pin", pinReq) == 6;
+            else if (prefs.isKey("pin")) ok = prefs.remove("pin");
+            prefs.end();
+        }
+        if (ok) {
+            // Turning it on opens the window, so the phone that set the PIN can
+            // pair. Its link stays trusted: a cancelled prompt can be retried.
+            // Set by cable, whoever is on Bluetooth got in with no PIN: out.
+            if (pinReq[0] && !pinOn) {
+                pairOpen(pairWin, millis());
+                applyPairSecurity(true);   // before the reply: the phone may act on it at once
+                if (!pinReqViaBle && deviceConnected) { linkTrusted = false; drop = true; }
+            }
+            if (!pinReq[0]) pairDone(pairWin);
+            pinCode = (uint32_t)strtoul(pinReq, nullptr, 10);
+            pinOn = pinReq[0] != 0;
+        }
+        memset(pinReq, 0, sizeof(pinReq));
+        pinReqDue = false;
+        if (ok) sendConfigReply(); else sendReply("{\"pinerr\":\"not saved\"}");
+    }
+
+    if (pairReq) {
+        pairReq = false;
+        if (!pinOn)      sendReply("{\"pair\":{\"err\":\"no pin\"}}");
+        else if (rxOnly) sendReply("{\"pair\":{\"err\":\"receive-only\"}}");
+        else {
+            pairOpen(pairWin, millis());
+            applyPairSecurity(true);   // before the reply: the phone may act on it at once
+            // One link only: by cable, a connected phone makes room for the new one.
+            if (!pairReqViaBle && deviceConnected) { linkTrusted = false; drop = true; }
+            uint8_t m[6];
+            esp_read_mac(m, ESP_MAC_BT);
+            char buf[80];
+            snprintf(buf, sizeof(buf), "{\"pair\":{\"addr\":\"%02X:%02X:%02X:%02X:%02X:%02X\",\"secs\":%u}}",
+                     m[0], m[1], m[2], m[3], m[4], m[5], (unsigned)(PAIR_WINDOW_MS / 1000));
+            sendReply(buf);
+        }
+    }
+
+    if (forgetReq) {
+        forgetReq = false;
+        for (int i = NimBLEDevice::getNumBonds() - 1; i >= 0; i--)
+            erasePhone(NimBLEDevice::getBondedAddress(i));
+        sendConfigReply();
+        // A forgotten phone that is connected right now loses control too.
+        if (pinOn && deviceConnected) { linkTrusted = false; drop = true; }
+    }
+
+    static bool securityOpen = false;
+    bool open = pinOn && pairIsOpen(pairWin, millis());
+    if (open != securityOpen) { securityOpen = open; applyPairSecurity(open); }
+
+    if (badPeerDue) {
+        badPeerDue = false;
+        erasePhone(badPeer);
+        if (!linkTrusted) drop = true;
+    }
+    if (!deviceConnected || linkTrusted) return;
+    if (untrustedExpired(linkSince, millis())) drop = true;
+    if (drop) {
+        for (uint16_t id : pServer->getPeerDevices()) pServer->disconnect(id);
+        return;
+    }
+    if (authReq) {
+        authReq = false;
+        for (uint16_t id : pServer->getPeerDevices()) NimBLEDevice::startSecurity(id);
+    }
+    static uint32_t lockedAt = 0;
+    if (lockedDue && millis() - lockedAt >= 1000) {
+        lockedDue = false;
+        lockedAt = millis();
+        bleSendRaw(open ? "{\"locked\":true,\"window\":true}" : "{\"locked\":true,\"window\":false}");
+    }
+}
+
 void bleSerialTick() {
+    pairTick();
+
     // A long BLE command (a rule-set push), reassembled by onWrite.
     if (bleLongPending) {
         String cmd = bleLongCmd;
@@ -810,7 +1007,8 @@ void bleSerialTick() {
 void processIncomingCommand(const String& rawCommand) {
     if (rawCommand.length() == 0) return;
 
-    ESP_LOGI(TAG, "Processing incoming command: %s", rawCommand.c_str());
+    if (rawCommand.indexOf("\"pin\"") < 0)   // never log a PIN
+        ESP_LOGI(TAG, "Processing incoming command: %s", rawCommand.c_str());
 
     // Process incoming JSON payload or raw commands
     JsonDocument doc;
@@ -908,9 +1106,28 @@ void processIncomingCommand(const String& rawCommand) {
             bool newRnd = doc["rand_mac"].is<bool>()
                         ? doc["rand_mac"].as<bool>()
                         : getRandomMacEnabled();
+            // A paired phone knows the board by its address, so the two can't
+            // both be on. The PIN wins; the name still saves.
+            if (newRnd && pinOn) {
+                newRnd = false;
+                sendReply("{\"pinerr\":\"random address\"}");
+            }
             setBleIdentity(newName, newRnd);
             sendConfigReply();
             requestReboot();
+        }
+
+        // 3b'. Pairing PIN: {"pin":"482913"} sets or changes it, {"pin":""}
+        // removes it. Stored from pairTick(), which answers with the config.
+        if (doc["pin"].is<const char*>()) {
+            const char* p = doc["pin"].as<const char*>();
+            if (p[0] && !pinValid(p))                  sendReply("{\"pinerr\":\"bad pin\"}");
+            else if (p[0] && getRandomMacEnabled())    sendReply("{\"pinerr\":\"random address\"}");
+            else if (!pinReqDue) {
+                strlcpy(pinReq, p, sizeof(pinReq));
+                pinReqViaBle = nimbleHostTask && xTaskGetCurrentTaskHandle() == nimbleHostTask;
+                pinReqDue = true;
+            }
         }
 
         // 3c. Foxhunt filter: {"scan_all":bool} reports everything the radios
@@ -998,6 +1215,13 @@ void processIncomingCommand(const String& rawCommand) {
             // pushing it every second: identity is static config, and the 1 Hz
             // payload is the tightest budget on the board.
             sendConfigReply();
+        } else if (rawStr == "CMD:PAIR") {
+            // Let one more phone in: from the cable or a trusted phone only,
+            // which is what reaching this router already means.
+            pairReqViaBle = nimbleHostTask && xTaskGetCurrentTaskHandle() == nimbleHostTask;
+            pairReq = true;
+        } else if (rawStr == "CMD:FORGET") {
+            forgetReq = true;
         } else if (rawStr == "CMD:SIGS") {
             // Read back the rules the board is actually carrying. Without this
             // the editor opened blank against an unknown device and saving
@@ -1142,6 +1366,12 @@ class RxCallbacks : public NimBLECharacteristicCallbacks {
             bleRxBuf.remove(0, nl + 1);
             line.trim();
             if (line.length() == 0) continue;
+            if (!linkTrusted) {
+                if (line == "CMD:AUTH") authReq = true;
+                else                    lockedDue = true;
+                continue;
+            }
+            if (line == "CMD:AUTH") continue;   // already trusted
             if (line.length() > BLE_ROUTE_INLINE_MAX) {
                 if (bleLongPending) { ESP_LOGW(TAG, "Long BLE command dropped: one already queued"); continue; }
                 bleLongCmd = line;
@@ -1152,7 +1382,8 @@ class RxCallbacks : public NimBLECharacteristicCallbacks {
             processIncomingCommand(line);
             cmdViaBle = false;
         }
-        if (bleRxBuf.length() > BLE_RX_MAX) bleRxBuf = "";
+        // A stranger gets no room to fill the heap with a line that never ends.
+        if (bleRxBuf.length() > (linkTrusted ? BLE_RX_MAX : 64)) bleRxBuf = "";
     }
 };
 
@@ -1163,7 +1394,9 @@ void bleSerialInit() {
     ESP_LOGI(TAG, "Initializing BLE Serial Service (Nordic UART Service)...");
     if (usbTxMutex == NULL) usbTxMutex = xSemaphoreCreateMutex();
 
+    ble_hs_cfg.store_status_cb = onBondStore;
     pServer = NimBLEDevice::createServer();
+    pServer->advertiseOnDisconnect(false);   // 1.4 defaults to true, which undid receive-only
 #if CONFIG_IDF_TARGET_ESP32C5
     // NimBLE 2.x deletes a callbacks object it is handed unless told not to;
     // serverCallbacks is static, so deleting it would be a heap corruption.
@@ -1200,7 +1433,14 @@ void bleSerialInit() {
     Preferences prefs;
     prefs.begin(BLE_ID_NVS_NS, true);
     rxOnly = prefs.getBool("rxonly", false);
+    String pin = prefs.getString("pin", "");
     prefs.end();
+    pinOn = pinValid(pin.c_str());
+    if (pinOn) pinCode = (uint32_t)strtoul(pin.c_str(), nullptr, 10);
+    // The board shows the code, the phone types it. Set even with no PIN, so
+    // nobody can pair with an open board and still be in when a PIN is set.
+    NimBLEDevice::setSecurityIOCap(BLE_HS_IO_DISPLAY_ONLY);
+    applyPairSecurity(false);
 
     if (rxOnly) {
         setRxOnlyIndicator(true);
@@ -1212,7 +1452,7 @@ void bleSerialInit() {
 }
 
 bool isBleSerialConnected() {
-    return deviceConnected;
+    return linkTrusted;
 }
 
 // One notification, with backpressure. THE root cause of BLE message loss:
@@ -1253,7 +1493,7 @@ static bool notifyChunk(uint16_t conn, uint16_t attr, const uint8_t* p, size_t n
     }
 }
 
-void sendBleSerial(const String& data) {
+static void bleSendRaw(const String& data) {
     if (pTxCharacteristic == nullptr) return;
 
     // Nobody subscribed: skip the whole chunk-and-notify loop. Notifying an
@@ -1306,4 +1546,9 @@ void sendBleSerial(const String& data) {
     }
 
     if (txMutex) xSemaphoreGive(txMutex);
+}
+
+void sendBleSerial(const String& data) {
+    if (!linkTrusted) return;   // the PIN gate, outbound half (onWrite is the other)
+    bleSendRaw(data);
 }

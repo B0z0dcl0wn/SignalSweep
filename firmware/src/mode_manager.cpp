@@ -110,11 +110,20 @@ void bleScanStop() {
 // in a row (an S3 round boundary is microseconds) restart it from here, where
 // it is not scanning. Counted (CMD:CFG `scan_restarts`) and printed over USB
 // so a field drive shows whether it ever fires.
+// A new pairing stops the C5's scan by design; restart it, but keep it out of
+// the count, which exists to catch the scan dying on its own.
+static volatile uint8_t bleScanExpect = 0;   // seconds left
+void bleScanExpectStop() { bleScanExpect = 10; }
+
 void bleScanTick() {
+    if (bleScanExpect > 0) bleScanExpect--;
     if (!bleScanWanted || NimBLEDevice::getScan()->isScanning()) { bleScanIdleTicks = 0; return; }
     if (++bleScanIdleTicks >= 2) {
-        bleScanRestarts++;
-        sendUsbLine(String("[BLE] scan had stopped; restarted (") + bleScanRestarts + " this boot)");
+        if (bleScanExpect > 0) bleScanExpect = 0;
+        else {
+            bleScanRestarts++;
+            sendUsbLine(String("[BLE] scan had stopped; restarted (") + bleScanRestarts + " this boot)");
+        }
         bleScanStart();
     }
 }

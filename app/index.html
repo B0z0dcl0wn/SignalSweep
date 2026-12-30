@@ -419,34 +419,6 @@
             gap: 0.5rem;
         }
 
-        .api-badge-row {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-        }
-
-        .api-badge {
-            display: inline-flex;
-            align-items: center;
-            gap: 0.35rem;
-            padding: 0.2rem 0.5rem;
-            border-radius: 4px;
-            font-weight: 600;
-            font-size: 0.72rem;
-        }
-
-        .api-badge.ok {
-            background: rgba(61, 220, 132, 0.15);
-            color: var(--accent-emerald);
-            border: 1px solid rgba(61, 220, 132, 0.3);
-        }
-
-        .api-badge.warn {
-            background: rgba(239, 68, 68, 0.15);
-            color: var(--accent-red);
-            border: 1px solid rgba(239, 68, 68, 0.3);
-        }
-
         /* Toast notification */
         #toast {
             position: fixed;
@@ -1276,6 +1248,11 @@
                     <span class="set-idx-t">Emissions<em>Receive&#8209;only: stop announcing itself</em></span>
                     <span class="set-idx-c">&rsaquo;</span>
                 </button>
+                <button class="set-idx" data-set="pin" id="set-idx-pin" hidden>
+                    <span class="set-idx-i"><svg class="ico" aria-hidden="true"><use href="#i-lock"/></svg></span>
+                    <span class="set-idx-t">Board PIN<span class="set-sum" id="pin-summary"></span><em>Choose which phones can connect</em></span>
+                    <span class="set-idx-c">&rsaquo;</span>
+                </button>
                 <button class="set-idx" data-set="device">
                     <span class="set-idx-i"><svg class="ico" aria-hidden="true"><use href="#i-tag"/></svg></span>
                     <span class="set-idx-t">Device identity<em>Name and BLE address</em></span>
@@ -1486,6 +1463,28 @@
                 </div>
                 </section>
 
+                <section class="set-page" id="setp-pin" data-title="Board PIN" hidden>
+                <div id="pin-on" hidden>
+                    <h3 class="set-label" id="pin-phones"></h3>
+                    <div class="btn-row">
+                        <button class="ctrl-btn" onclick="addPhone()">Add a phone</button>
+                        <button class="ctrl-btn" id="pin-pair-this" onclick="pairThisPhone()" hidden>Pair this phone</button>
+                    </div>
+                    <div class="btn-row">
+                        <button class="ctrl-btn" onclick="changePin()">Change PIN</button>
+                        <button class="ctrl-btn" onclick="forgetPhones()">Forget all phones</button>
+                        <button class="ctrl-btn" onclick="turnPinOff()">Turn PIN off</button>
+                    </div>
+                </div>
+                <div id="pin-form">
+                    <h3 class="set-label" id="pin-form-title">Set a PIN</h3>
+                    <input class="pin-input" id="cfg-pin1" type="password" inputmode="numeric" maxlength="6" autocomplete="off" aria-label="Six digits" placeholder="6 digits">
+                    <input class="pin-input" id="cfg-pin2" type="password" inputmode="numeric" maxlength="6" autocomplete="off" aria-label="Same six digits again" placeholder="Again" onkeydown="if(event.key==='Enter')savePin()">
+                    <button class="ctrl-btn on" id="pin-save" style="width:100%;" onclick="savePin()">Set PIN</button>
+                </div>
+                <p class="set-note" id="pin-note" style="margin-top:0.75rem"></p>
+                </section>
+
                 <section class="set-page" id="setp-device" data-title="Device identity" hidden>
                 <h3 class="set-label">Device identity</h3>
                 <p class="set-note">
@@ -1498,6 +1497,7 @@
                         <span class="set-warn">
                             Breaks silent auto&#8209;reconnect. The phone remembers the device by its address, so after every reboot you must pick it from the dialog again &mdash; no use on a dash mount.
                         </span>
+                        <span class="set-warn" id="randmac-pin" hidden>Turn off the Board PIN first.</span>
                     </span>
                 </label>
                 <button class="ctrl-btn" style="width:100%;" onclick="saveIdentity()">Save &amp; restart device</button>
@@ -1558,15 +1558,15 @@
                     <svg viewBox="0 0 24 24"><path d="M6.5 6.5l11 11M12 2v20l5.5-5.5L12 11l5.5-5.5L12 2z"/></svg>
                 </div>
                 <h2>Connect your board</h2>
-                <p>Over the air or down a cable. Your pick.</p>
+                <p>Make sure it's powered on and nearby.</p>
             </div>
             <div class="modal-actions">
                 <button class="btn-conn-option primary" onclick="connectWebBluetooth()">
                     <div class="btn-left">
                         <svg viewBox="0 0 24 24"><path d="M6.5 6.5l11 11M12 2v20l5.5-5.5L12 11l5.5-5.5L12 2z"/></svg>
                         <div style="text-align:left;">
-                            <div>Connect via Bluetooth</div>
-                            <div style="font-size:0.75rem;font-weight:normal;opacity:0.8;">Nordic UART Service (NUS)</div>
+                            <div>Bluetooth</div>
+                            <div style="font-size:0.75rem;font-weight:normal;opacity:0.8;">No cable needed</div>
                         </div>
                     </div>
                     <span class="btn-arrow">&rarr;</span>
@@ -1575,8 +1575,8 @@
                     <div class="btn-left">
                         <svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="12" rx="2"/><line x1="8" y1="20" x2="16" y2="20"/><line x1="12" y1="16" x2="12" y2="20"/></svg>
                         <div style="text-align:left;">
-                            <div>Connect via USB cable</div>
-                            <div style="font-size:0.75rem;font-weight:normal;opacity:0.8;" id="connSerialSub">115200 baud serial stream</div>
+                            <div>USB cable</div>
+                            <div style="font-size:0.75rem;font-weight:normal;opacity:0.8;">Plug in with USB-C</div>
                         </div>
                     </div>
                     <span class="btn-arrow">&rarr;</span>
@@ -1585,15 +1585,16 @@
             <div class="api-support-info">
                 <!-- Filled only when the browser has no Web Bluetooth. -->
                 <div id="connHelp" role="note" style="margin-bottom:0.75rem;line-height:1.4;color:var(--accent-amber);" hidden></div>
-                <div class="api-badge-row"><span>Bluetooth:</span><span class="api-badge" id="bleSupportBadge">Checking...</span></div>
-                <div class="api-badge-row"><span>USB serial:</span><span class="api-badge" id="serialSupportBadge">Checking...</span></div>
-                <!-- Troubleshooting, not instructions: it sits under the two
-                     choices rather than between them, because it is read once
-                     and then in the way of the button you came here to press.
-                     A quiet board is invisible to the picker, and the picker
-                     cannot say so, which is the one thing worth keeping here. -->
-                <div style="margin-top:0.5rem;line-height:1.4;color:var(--text-muted);">Board not in the list? It may still be connected to another phone, or be in receive-only: connect with a USB cable and turn that off in Settings &gt; Emissions, or tap its BOOT button (inside the case on a cased unit) to make it visible for two minutes. Using USB? Some cables only charge: the board lights up but nothing sees it. Windows should play a sound when you plug it in. If not, try another cable.</div>
-                <div style="margin-top:0.5rem;line-height:1.4;color:var(--text-muted);" id="connApiNote">On Android, USB goes through the phone's own USB host stack &mdash; plug the device in with a USB-C cable and accept the permission prompt. On a computer, USB works in Chrome, Edge, Opera, or Firefox 151 and newer.</div>
+                <!-- Folded: read once, and then in the way of the buttons. The
+                     picker can't say why a board is missing, so this does. -->
+                <details><summary style="cursor:pointer;">Can't find your board?</summary>
+                    <ul style="margin:0.6rem 0 0;padding-left:1.1rem;line-height:1.5;">
+                        <li>Another phone may be connected to it. Disconnect that one first.</li>
+                        <li>Receive-only mode hides it. Connect with a USB cable and turn it off in Settings &gt; Emissions.</li>
+                        <li>Nothing over USB? Some cables only charge. Try another one.</li>
+                        <li id="connApiNote">On a computer, USB works in Chrome, Edge, Opera, or Firefox 151 and newer.</li>
+                    </ul>
+                </details>
             </div>
         </div>
     </div>
@@ -1660,6 +1661,17 @@
             <div class="modal-header"><h2>Lock channel</h2></div>
             <div id="lock-grid" class="lock-grid"></div>
             <p class="set-note">All hops every channel. A lock hears that channel only; the file keeps everything it hears.</p>
+        </div>
+    </div>
+
+    <!-- Pairing messages. Text and buttons come from showPairInfo(). -->
+    <div class="modal-overlay" id="lock-info-modal">
+        <div class="modal-card">
+            <button class="modal-close-btn" onclick="this.closest('.modal-overlay').classList.remove('active')">&times;</button>
+            <div class="modal-header"><h2 id="lock-info-title"></h2></div>
+            <p class="set-note" id="lock-info-text" style="margin-bottom:1rem"></p>
+            <div class="modal-actions"><button class="ctrl-btn on" id="lock-info-act"></button>
+                <button class="ctrl-btn" id="lock-info-close" onclick="this.closest('.modal-overlay').classList.remove('active')">Close</button></div>
         </div>
     </div>
 

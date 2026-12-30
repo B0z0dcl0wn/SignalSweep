@@ -157,6 +157,64 @@ if (cfgKeys.length < 5 || cfgUnread.length) {
 }
 console.log('[signalsweep self-test] app reads every CMD:CFG field: ok');
 
+// PIN pairing: one flag, linkTrusted, stands between a stranger and the board.
+// Every way in and out over BLE has to test it, and nothing but a finished PIN
+// pairing (or having no PIN) may set it.
+{
+    const pinFail = [];
+    const src = readFileSync(new URL('../firmware/src/ble_serial.cpp', import.meta.url), 'utf8').replace(/\r/g, '');
+    const mainFw = readFileSync(new URL('../firmware/src/main.cpp', import.meta.url), 'utf8');
+    const body = re => (src.match(re) || [''])[0];
+    const onWrite = body(/std::string rxValue = [\s\S]*?\n    \}\n/);
+    const gate = onWrite.indexOf('if (!linkTrusted)');
+    if (gate < 0 || gate > onWrite.indexOf('processIncomingCommand(') || gate > onWrite.indexOf('bleLongPending = true'))
+        pinFail.push('onWrite routes a command before checking linkTrusted');
+    if (!/^void sendBleSerial\([^)]*\) \{\n    if \(!linkTrusted\) return;/m.test(src))
+        pinFail.push('sendBleSerial() sends to an untrusted link');
+    if ((src.replace(/^static void bleSendRaw\(.*$/gm, '').match(/\bbleSendRaw\(/g) || []).length !== 2)
+        pinFail.push('bleSendRaw() is used by something other than sendBleSerial() and the locked frame');
+    const trust = body(/static void trustLink\(\) \{[\s\S]*?\n\}/);
+    if (!/linkTrusted = true/.test(trust) || (src.match(/linkTrusted = true/g) || []).length !== 1)
+        pinFail.push('linkTrusted is set outside trustLink()');
+    const auth = body(/static void linkSecured\([\s\S]*?\n\}/);
+    if (!/if \(encrypted && authenticated\)/.test(auth)) pinFail.push('an encrypted link without the PIN is trusted');
+    if (!/if \(!pinOn\) trustLink\(\);/.test(src)) pinFail.push('onConnect trusts a link with a PIN set');
+    const adv = body(/void openAdvertisingWindow\(\) \{[\s\S]*?\n\}/);
+    if (!adv || /pairOpen/.test(adv) || /pairOpen|CMD:PAIR/.test(mainFw))
+        pinFail.push('the BOOT button or boot can open the pairing window');
+    if (!/rawCommand\.indexOf\("\\"pin\\""\) < 0/.test(src)) pinFail.push('the router logs the PIN');
+    const cfgBody = body(/String getBleConfigJson\(\) \{[\s\S]*?\n\}/);
+    if (/pinCode|getString\("pin"/.test(cfgBody) || !/doc\["pin"\] = pinOn;/.test(cfgBody))
+        pinFail.push('CMD:CFG must report whether a PIN is set, never the PIN');
+    const tick = body(/static void pairTick\(\) \{[\s\S]*?\n\}/);
+    if (!tick.includes('startSecurity(') || src.split('startSecurity(').length !== 2)
+        pinFail.push('startSecurity() belongs in pairTick() only');
+    // NimBLE 2.x refuses deleteBond() while scanning or advertising, which is always.
+    if (/deleteBond\(|deleteAllBonds\(/.test(src) || (tick.match(/erasePhone\(/g) || []).length !== 2)
+        pinFail.push('pairings must be erased with erasePhone(), in pairTick()');
+    if (!/if \(forgetReq\) \{[\s\S]*?linkTrusted = false;[\s\S]*?drop = true;/.test(tick))
+        pinFail.push('forgetting all phones leaves the connected one in control');
+    // Both NimBLE versions fail to drop the oldest phone themselves, so a 4th was never saved.
+    if (!/BLE_STORE_EVENT_OVERFLOW[\s\S]*?return erasePhone\(NimBLEDevice::getBondedAddress\(0\)\);/.test(src) || !src.includes('ble_hs_cfg.store_status_cb = onBondStore;'))
+        pinFail.push('a fourth phone must replace the oldest');
+    const mm = readFileSync(new URL('../firmware/src/mode_manager.cpp', import.meta.url), 'utf8').replace(/\r/g, '');
+    if (!/if \(pinAsked\) \{ pairDone\(pairWin\); bleScanExpectStop\(\); \}/.test(auth) || !/if \(bleScanExpect > 0\)[\s\S]*?else \{\n\s*bleScanRestarts\+\+;/.test(mm))
+        pinFail.push('a pairing counts as a scan failure');
+    if (!/void bleSerialTick\(\) \{\n    pairTick\(\);/.test(src)) pinFail.push('bleSerialTick() must run pairTick() first');
+    if (!/pinReq\[0\] && !pinOn\) \{[\s\S]*?applyPairSecurity\(true\);[\s\S]*?if \(!pinReqViaBle && deviceConnected\) \{ linkTrusted = false; drop = true; \}[\s\S]*?sendConfigReply\(\)/.test(tick))
+        pinFail.push('a PIN set by cable must drop whoever is on Bluetooth, and bonding must be on before the reply');
+    if ((src.match(/ReqViaBle = nimbleHostTask && xTaskGetCurrentTaskHandle\(\) == nimbleHostTask;/g) || []).length !== 2)
+        pinFail.push('cable or Bluetooth must be told by the running task; cmdViaBle can be raced');
+    if (!/if \(!pairReqViaBle && deviceConnected\) \{ linkTrusted = false; drop = true; \}/.test(tick))
+        pinFail.push('CMD:PAIR by cable must free the one Bluetooth slot');
+    if (!/if \(!deviceConnected\) startNusAdvertising\(\);/.test(body(/void openAdvertisingWindow\(\) \{[\s\S]*?\n\}/)))
+        pinFail.push('a second BOOT tap can let a second phone in beside the first');
+    // NimBLE 1.4 (S3) re-advertises by itself after a disconnect unless told not to.
+    if (!src.includes('pServer->advertiseOnDisconnect(false);')) pinFail.push('going receive-only over Bluetooth makes the S3 advertise again');
+    if (pinFail.length) { console.log('FAIL: PIN pairing:', pinFail); process.exit(1); }
+    console.log('[signalsweep self-test] PIN pairing gates every BLE path: ok');
+}
+
 // Versions: the app compares its own version to the board's "fw", so both
 // sides must build the string by the same rule from the same tree.
 {
@@ -910,7 +968,7 @@ console.log('[signalsweep self-test] alert log record + write path: ok');
     // the wait cannot be satisfied.
     if (!/xTaskGetCurrentTaskHandle\(\) == nimbleHostTask\s*\?\s*NOTIFY_GIVEUP_HOST_MS\s*:\s*NOTIFY_GIVEUP_MS/.test(nc)) rs.push('notifyChunk no longer waits longer off the NimBLE host task (bulk replies cut at 12 x 512 B on the S3)');
     if (!/nimbleHostTask = xTaskGetCurrentTaskHandle\(\);/.test(bs)) rs.push('onWrite no longer records the NimBLE host task');
-    const sbs = (bs.match(/void sendBleSerial\([\s\S]*?\n\}/) || [''])[0];
+    const sbs = (bs.match(/void bleSendRaw\([^)]*\) \{[\s\S]*?\n\}/) || [''])[0];
     if (!/notifyChunk\(/.test(sbs)) rs.push('sendBleSerial bypasses notifyChunk');
     if (/->notify\(/.test(bs)) rs.push('a bare notify() is back (it drops silently on a full pool)');
     if (!/while \(ok && offset < length\)/.test(sbs)) rs.push('sendBleSerial keeps sending a message after a chunk was given up on');
@@ -1224,6 +1282,8 @@ for (const want of ['"3081"', '"3082"', '"3083"', '"flipper"', '"Pineapple_"', '
         regFail.push('firmware/test/run.sh no longer runs capture_summary_test');
     if (!/battery_test/.test(readFileSync(new URL('../firmware/test/run.sh', import.meta.url), 'utf8')))
         regFail.push('firmware/test/run.sh no longer runs battery_test');
+    if (!/pair_policy_test/.test(readFileSync(new URL('../firmware/test/run.sh', import.meta.url), 'utf8')))
+        regFail.push('firmware/test/run.sh no longer runs pair_policy_test');
     if (!/follow_detect_test/.test(readFileSync(new URL('../firmware/test/run.sh', import.meta.url), 'utf8')))
         regFail.push('firmware/test/run.sh no longer runs follow_detect_test');
     // fe6c: the bare UUID lists (60); only a serial in its service data beeps,
@@ -1380,7 +1440,7 @@ console.log('[signalsweep self-test] attack-gear rules gated by the Attack toggl
     if ((appSrc.match(/bindTooltip\([^)]*MAP_LABEL\)/g) || []).length < 3) ui.push('map markers (you / drone / pilot) lost their permanent labels');
     if (!/#map \{[^}]*isolation:isolate/.test(htmlSrc)) ui.push('#map lost isolation:isolate (Leaflet attribution paints over the tab bar)');
     // The native app said "Web Bluetooth API: Not Supported" under a working Bluetooth button.
-    if (!/isNativePlatform\(\)\) \{\s*bleBadge\.className = 'api-badge ok'; bleBadge\.textContent = 'Native BLE'/.test(appSrc)) ui.push('native app no longer reports its own BLE as supported');
+    if (!/if \(!isNativeApp\(\) && !\('bluetooth' in navigator\)\) \{[^}]*noBluetoothHelp/.test(appSrc)) ui.push('the app may say Bluetooth is missing (it has its own BLE)');
     if (ui.length) { console.log('FAIL: ui polish:', ui); process.exit(1); }
     console.log('[signalsweep self-test] ui polish guards: ok');
 }
@@ -1763,6 +1823,138 @@ else {
 }
 if (capFail.length) { console.log('FAIL: capture:', capFail); process.exit(1); }
 console.log('[signalsweep self-test] site survey live capture: ok');
+
+// Settings > Board PIN.
+{
+    const pf = [], fn = n => (appSrc.match(new RegExp('function ' + n + '\\([\\s\\S]*?\\r?\\n        \\}\\r?\\n')) || [''])[0];
+    const page = (htmlSrc.match(/<section class="set-page" id="setp-pin"[\s\S]*?<\/section>/) || [''])[0];
+    const paints = (appSrc.match(/(?<!function )setPinUi\([^)]*\)/g) || []).sort().join();
+    if (paints !== 'setPinUi(cfg.pin, cfg.phones),setPinUi(null)') pf.push('setPinUi is painted by something other than CFG and disconnect: ' + paints);
+    if (!/<button class="set-idx" data-set="pin" id="set-idx-pin" hidden>/.test(htmlSrc)) pf.push('the Board PIN row must start hidden');
+    if (!/getElementById\('set-idx-pin'\)\.hidden = pinOn === null/.test(fn('paintPin'))) pf.push('the row must hide on a board that reports no pin');
+    const handlers = [...page.matchAll(/onclick="(\w+)\(/g)].map(m => m[1]);
+    for (const h of ['savePin', 'addPhone', 'pairThisPhone', 'forgetPhones', 'turnPinOff']) if (!handlers.includes(h)) pf.push('no button calls ' + h + '()');
+    for (const h of handlers) if (!new RegExp('function ' + h + '\\(').test(appSrc)) pf.push('onclick names a missing function: ' + h);
+    for (const m of appSrc.matchAll(/localStorage\.setItem\(([^\n]*)/g)) if (/cfg-pin|\bpin\b/.test(m[1])) pf.push('the PIN may reach localStorage: ' + m[1]);
+    if (/onDeviceDisconnected/.test(fn('pairThisPhone'))) pf.push('pairThisPhone() must not tear down the cable session');
+    for (const f of ['forgetPhones', 'turnPinOff']) if (!/confirm\(/.test(fn(f))) pf.push(f + '() must ask first');
+    if (!/if \(ble && !\(await openPairing\(\)\)\) return;[\s\S]*CMD:FORGET/.test(fn('forgetPhones'))) pf.push('forgetting over Bluetooth must open pairing first, or the owner is locked out');
+    if (!/catch \(e\) \{[^}]*if \(await sendPin\(''\)\)/.test(fn('pairThisLink'))) pf.push('a failed first pairing must turn the PIN back off');
+    // The app's idea of a good PIN is the board's.
+    if (typeof global.__lockT !== 'function' || !global.__lockT().pinOk) pf.push('pinOk missing');
+    else for (const [p, want] of [['482913', true], ['012345', true], ['123456', false], ['111111', false], ['12345', false], ['1234567', false], ['12a456', false], ['', false]])
+        if (global.__lockT().pinOk(p) !== want) pf.push(`pinOk('${p}') is not ${want}`);
+    // First connect to a board with no PIN: a popup that stays until answered,
+    // once per board, never over the cable or on firmware without a PIN.
+    if (typeof global.__lockT !== 'function' || !global.__lockT().suggestPin) pf.push('suggestPin missing');
+    else {
+        const els = {}, keep = [global.document.getElementById, global.document.querySelectorAll], T = global.__lockT();
+        const el = id => { const on = new Set(); return { id, style: {}, dataset: {}, textContent: '', classList: { add: c => on.add(c), remove: c => on.delete(c), contains: c => on.has(c), toggle: (c, f) => (f ? on.add(c) : on.delete(c)) } }; };
+        global.document.getElementById = id => (els[id] = els[id] || el(id));
+        global.document.querySelectorAll = () => [];
+        global.scrollTo = global.scrollTo || noop;
+        const shown = () => { const m = global.document.getElementById('lock-info-modal').classList, was = m.contains('active'); m.remove('active'); return was; };
+        const visit = (id, pin) => { T.setLink(id ? { deviceId: id } : null, false); T.setPinUi(pin, 0); T.suggestPin(); return shown(); };
+        if (visit('PIN-OLD', undefined)) pf.push('older firmware was offered a PIN');
+        if (visit(null, false)) pf.push('a cable link was offered a PIN');
+        if (visit('PIN-ON', true)) pf.push('a board with a PIN was offered one');
+        if (!visit('PIN-A', false)) pf.push('first connect must open the PIN popup');
+        const act = els['lock-info-act'] || {}, no = els['lock-info-close'] || {};
+        if (act.textContent !== 'Set PIN' || no.textContent !== 'Not now') pf.push('PIN popup buttons: ' + act.textContent + ' / ' + no.textContent);
+        if (act.onclick) act.onclick();
+        if (T.currentSetting() !== 'pin') pf.push('Set PIN must open Settings > Board PIN');
+        if (visit('PIN-A', false)) pf.push('the same board asked twice');
+        if (!visit('PIN-B', false)) pf.push('a second board must ask too');
+        T.setPinUi(null); T.setLink(null, false); T.showTab('sweep');
+        [global.document.getElementById, global.document.querySelectorAll] = keep;
+    }
+    if (pf.length) { console.log('FAIL: Board PIN page:', pf); process.exit(1); }
+    console.log('[signalsweep self-test] Board PIN page: ok');
+}
+
+// PIN-locked board: what the app does when the board says {"locked":true}.
+{
+    const lk = [], body = re => (appSrc.match(re) || [''])[0];
+    if (typeof global.__lockT === 'function') global.tryReconnect = global.tryReconnect || global.__lockT().tryReconnect;
+    if (typeof global.__lockT !== 'function') lk.push('window.__lockT missing');
+    else {
+        const { lockPlan, onBoardLocked, setLink } = global.__lockT();
+        for (const [bonded, window, authFails, want] of [
+            [true, false, 0, 'auth'], [true, false, 1, 'auth'], [true, true, 2, 'stale'],
+            [false, true, 0, 'pair'], [false, false, 0, 'locked'],
+            [null, false, 0, 'auth'], [null, false, 1, 'locked']]) {
+            const got = lockPlan({ bonded, window, authFails });
+            if (got !== want) lk.push(`lockPlan(${bonded}, ${window}, ${authFails}) = ${got}, not ${want}`);
+        }
+        // A refused pairing: one prompt however many locked frames arrive, then
+        // the link is let go and nothing reconnects behind the user's back.
+        let hushed = false;
+        const calls = [], keep = [global.Capacitor, global.BleClient];
+        global.Capacitor = { isNativePlatform: () => true };
+        global.BleClient = { isBonded: async () => false, disconnect: async () => { calls.push('disconnect'); },
+                             createBond: async (id, o) => { hushed = global.__lockT().cfgSeen(); calls.push('bond ' + o.timeout); throw new Error('Creating bond failed.'); } };
+        setLink({ deviceId: 'AA' }, true);
+        await Promise.all([onBoardLocked({ locked: true, window: true }), onBoardLocked({ locked: true, window: true })]);
+        if (!hushed) lk.push('requestConfig retries still fire while the PIN box is open');
+        if (calls.join() !== 'bond 35000,disconnect') lk.push('refused pairing did: ' + calls.join());
+        if (global.__lockT().wantConnection()) lk.push('a refused pairing keeps reconnecting');
+        // Android hangs up at once on a pairing the board forgot, before any
+        // locked frame. Twice in a row says so; an unpaired phone never does.
+        for (const [bonded, want] of [[true, false], [false, true]]) {
+            global.BleClient = { isBonded: async () => bonded, disconnect: async () => {}, getConnectedDevices: async () => [{ deviceId: 'BB' + bonded }],
+                                 connect: async () => {}, startNotifications: async () => { throw new Error('Not connected to device.'); } };
+            setLink(null, true);
+            await global.tryReconnect();
+            if (!global.__lockT().wantConnection()) lk.push('one refused reconnect already gave up');
+            await global.tryReconnect();
+            if (global.__lockT().wantConnection() !== want) lk.push(`two refused reconnects, paired=${bonded}: still trying=${!want}`);
+        }
+        setLink(null, false);
+        // Launch: straight to the last board. The connect screen is for a phone
+        // with no board yet, or one that doesn't answer (which keeps trying).
+        const { connectLastBoard, cancelReconnect } = global.__lockT();
+        if (!connectLastBoard) lk.push('connectLastBoard missing');
+        else {
+            const realGet = global.document.getElementById, els = {};
+            const el = () => ({ style: {}, dataset: {}, options: [], classList: { add: noop, remove: noop, toggle: noop, contains: () => false }, setAttribute: noop, removeAttribute: noop, appendChild: noop, querySelectorAll: () => [], querySelector: () => null });
+            global.document.getElementById = id => (els[id] = els[id] || el());
+            const launch = async (last, connect) => {
+                const tried = [];
+                if (last) localStorage.setItem('lastBleDeviceId', last); else localStorage.removeItem('lastBleDeviceId');
+                global.BleClient = { isBonded: async () => false, getConnectedDevices: async () => [], startNotifications: async () => {}, write: async () => {},
+                                     disconnect: async id => { tried.push('drop ' + id); }, connect: async id => { tried.push(id); return connect(); } };
+                setLink(null, false);
+                const done = await connectLastBoard(), want = global.__lockT().wantConnection();
+                cancelReconnect(); setLink(null, false);
+                return [done, want, tried.join()].join(' ');
+            };
+            for (const [name, got, want] of [
+                ['last board there', await launch('LAST', async () => {}), 'true true LAST'],
+                ['last board off', await launch('LAST', async () => { throw new Error('Connection timeout.'); }), 'false true LAST'],
+                ['no board yet', await launch(null, async () => {}), 'false false '],
+                ['owner picks another board meanwhile', await launch('LAST', async () => { cancelReconnect(); }), 'true false LAST,drop LAST']])
+                if (got !== want) lk.push(`launch, ${name}: ${got}, not ${want}`);
+            localStorage.removeItem('lastBleDeviceId');
+            global.document.getElementById = realGet;
+        }
+        [global.Capacitor, global.BleClient] = keep;
+    }
+    const pid = body(/function processIncomingData\(dataStr\) \{[\s\S]*?\r?\n        \}\r?\n/);
+    if (!(pid.indexOf('data.locked') > 0 && pid.indexOf('data.locked') < pid.indexOf('syncDeviceState(data)')))
+        lk.push('processIncomingData must handle data.locked before syncDeviceState');
+    if (!/cancelReconnect\(\)/.test(body(/function showLockInfo\([\s\S]*?\r?\n        \}\r?\n/))) lk.push('showLockInfo must stop reconnecting');
+    const start = body(/const RX_MSG_START = .*/);
+    for (const k of ['locked', 'pair', 'pinerr']) if (!start.includes(k)) lk.push('RX_MSG_START does not know ' + k);
+    if (!/setPinUi\(null\)/.test(body(/function clearLiveState\(\) \{[\s\S]*?\r?\n        \}\r?\n/))) lk.push('the last board\'s PIN state survives a disconnect');
+    for (const t of ["This board is locked. Plug it into this phone with USB-C to pair, or use Add a phone on a phone that's already paired.",
+                     'This board no longer knows this phone. Forget it in Bluetooth settings, then pair again.',
+                     "Pairing didn't finish. Tap Connect to try again."])
+        if (!appSrc.includes(t)) lk.push('missing copy: ' + t);
+    if (!/if \(!connectionType && !\(await connectLastBoard\(\)\)\) openConnModal\(\)/.test(appSrc)) lk.push('launch must try the last board before the connect screen');
+    for (const f of ['connectNativeBluetooth', 'connectUsb']) if (!/cancelReconnect\(\)/.test(body(new RegExp('async function ' + f + '\\(\\) \\{[\\s\\S]*?\\r?\\n        \\}\\r?\\n')))) lk.push(f + '() must stop the background reconnect first');
+    if (lk.length) { console.log('FAIL: locked board:', lk); process.exit(1); }
+    console.log('[signalsweep self-test] locked board: ok');
+}
 
 const results = await global.__signalsweepSelfTest();
 const failed = Object.entries(results).filter(([, v]) => !v).map(([k]) => k);

@@ -4,6 +4,56 @@ All notable changes to SignalSweep are recorded here.
 
 ## [Unreleased]
 
+### Fixed -- S3: receive-only advertised again after dropping the phone
+
+- Turning receive-only on from a phone over Bluetooth dropped the phone, then the
+  S3 went back to advertising, and the phone could reconnect. NimBLE 1.4 restarts
+  advertising after every disconnect by default, right after our own handler had
+  decided to stay quiet. A power cycle did go quiet. The C5's library defaults to off.
+- Now off on both boards (`advertiseOnDisconnect(false)`); selftest pins it.
+
+### Added -- Board PIN: only your phones can connect
+
+- **Why:** anyone in Bluetooth range with the app could connect, read the list, mute
+  the buzzer or change settings. A six-digit PIN (Settings > Board PIN, off by
+  default) now uses real Bluetooth pairing. Paired phones reconnect with no prompt.
+- **One gate:** over Bluetooth the board sends and accepts nothing until the link is
+  encrypted and the PIN was proved (`linkTrusted`). A stranger gets only
+  `{"locked":true}` and is dropped after 40 s. USB is never gated, so a lost PIN is
+  never a lockout.
+- **New phones pair only in a 2-minute window**, opened by first setting the PIN, over
+  USB, or from a paired phone; never by BOOT (inside the case) or power-up. Pairing
+  checks a fixed PIN piece by piece, so each wrong try leaks some of it: five close
+  the window. With it shut the code is random and nothing is stored.
+- `123456` is refused: NimBLE reads it as "no PIN set". So are six equal digits.
+  The PIN is never logged and never in `CMD:CFG`, which reports `pin` (on or off)
+  and `phones` (0-3).
+- **NimBLE traps found on the bench:** 2.x refuses to delete a phone while the board
+  scans, which is always, so Forget did nothing (we erase from the store directly).
+  Neither version drops the oldest phone when all three slots are full, so a fourth
+  worked once and was never saved (`onBondStore()`). 2.x also stops the scan to
+  store a phone; that restart is not counted in `scan_restarts`.
+- **First connect asks:** a board with no PIN opens "Protect this board" (Set PIN /
+  Not now), once per board on each phone. No cable, and no factory PIN: everyone
+  would know it, and a stranger who paired first would survive the change.
+- **Opening the app connects by itself** to the board used last. It used to pick up only
+  a link Android still held and otherwise always showed the connect screen. If the
+  board doesn't answer, that screen opens and the app keeps trying behind it. Picking
+  a board or the cable by hand stops those tries first, so two never race.
+- **Connect screen cut down:** two buttons and a folded "Can't find your board?". The
+  support badges are gone; a browser with no Bluetooth still says so.
+- **In the app:** a first pairing that fails turns the PIN back off, and forgetting
+  all phones over Bluetooth opens the pairing window first; either could otherwise
+  lock out an owner with no cable. Android hangs up within a second on a board that
+  forgot it, so two of those in a row say "forget it, then pair again".
+- **One Bluetooth slot, one trust flag:** setting a PIN by cable drops whoever is
+  connected (they got in with no PIN), `CMD:PAIR` by cable frees the slot for the new
+  phone, and a second BOOT tap no longer advertises beside a live link.
+- **Known limit:** someone who copies a paired phone's Bluetooth address can make the
+  board forget that phone while the window is open or shut. They get no access.
+- Bench, both boards: 50 of 50 paired reconnects (about 0.65 s to data), 60 pushes in
+  60 s, C5 free memory flat over the 50.
+
 ### Fixed -- A capture that could not start locked the board up
 
 - **Field symptom (2026-12-29):** a card capture left a 0-byte file, every retry
