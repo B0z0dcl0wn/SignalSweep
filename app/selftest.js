@@ -187,8 +187,13 @@ console.log('[signalsweep self-test] app reads every CMD:CFG field: ok');
     if (/pinCode|getString\("pin"/.test(cfgBody) || !/doc\["pin"\] = pinOn;/.test(cfgBody))
         pinFail.push('CMD:CFG must report whether a PIN is set, never the PIN');
     const tick = body(/static void pairTick\(\) \{[\s\S]*?\n\}/);
-    for (const call of ['deleteAllBonds(', 'deleteBond(', 'startSecurity('])
-        if (!tick.includes(call) || src.split(call).length !== 2) pinFail.push(call + ') belongs in pairTick() only');
+    if (!tick.includes('startSecurity(') || src.split('startSecurity(').length !== 2)
+        pinFail.push('startSecurity() belongs in pairTick() only');
+    // NimBLE 2.x refuses deleteBond() while scanning or advertising, which is always.
+    if (/deleteBond\(|deleteAllBonds\(/.test(src) || (tick.match(/erasePhone\(/g) || []).length !== 2)
+        pinFail.push('pairings must be erased with erasePhone(), in pairTick()');
+    if (!/if \(forgetReq\) \{[\s\S]*?linkTrusted = false;[\s\S]*?drop = true;/.test(tick))
+        pinFail.push('forgetting all phones leaves the connected one in control');
     if (!/void bleSerialTick\(\) \{\n    pairTick\(\);/.test(src)) pinFail.push('bleSerialTick() must run pairTick() first');
     if (pinFail.length) { console.log('FAIL: PIN pairing:', pinFail); process.exit(1); }
     console.log('[signalsweep self-test] PIN pairing gates every BLE path: ok');

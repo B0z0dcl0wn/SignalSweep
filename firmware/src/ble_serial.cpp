@@ -29,6 +29,7 @@
 // its own source tree but does not put that directory on the consumer include
 // path, so #include <host/ble_hs_id.h> does not resolve from src/.
 extern "C" int ble_hs_id_set_rnd(const uint8_t *rnd_addr);
+extern "C" int ble_store_util_delete_peer(const ble_addr_t *peer_id_addr);
 
 static const char *TAG = "BleSerial";
 
@@ -832,6 +833,19 @@ void openAdvertisingWindow() {
 }
 
 // Everything PIN pairing does off the NimBLE host task.
+// Straight to the store: NimBLE 2.x's own bond delete refuses a phone that shared
+// its identity key while the board scans or advertises, which is always.
+static void erasePhone(const NimBLEAddress& a) {
+    ble_addr_t peer;
+    peer.type = a.getType();
+#if CONFIG_IDF_TARGET_ESP32C5
+    memcpy(peer.val, a.getVal(), sizeof(peer.val));
+#else
+    memcpy(peer.val, a.getNative(), sizeof(peer.val));
+#endif
+    ble_store_util_delete_peer(&peer);
+}
+
 static void pairTick() {
     if (pinReqDue) {
         Preferences prefs;
@@ -870,21 +884,24 @@ static void pairTick() {
         }
     }
 
+    bool drop = false;
     if (forgetReq) {
         forgetReq = false;
-        NimBLEDevice::deleteAllBonds();
+        for (int i = NimBLEDevice::getNumBonds() - 1; i >= 0; i--)
+            erasePhone(NimBLEDevice::getBondedAddress(i));
         sendConfigReply();
+        // A forgotten phone that is connected right now loses control too.
+        if (pinOn && deviceConnected) { linkTrusted = false; drop = true; }
     }
 
     static bool securityOpen = false;
     bool open = pinOn && pairIsOpen(pairWin, millis());
     if (open != securityOpen) { securityOpen = open; applyPairSecurity(open); }
 
-    bool drop = false;
     if (badPeerDue) {
         badPeerDue = false;
-        NimBLEDevice::deleteBond(badPeer);
-        drop = !linkTrusted;
+        erasePhone(badPeer);
+        if (!linkTrusted) drop = true;
     }
     if (!deviceConnected || linkTrusted) return;
     if (untrustedExpired(linkSince, millis())) drop = true;
