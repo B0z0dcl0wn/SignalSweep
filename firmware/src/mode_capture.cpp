@@ -55,6 +55,9 @@
 static const char* TAG = "Capture";
 
 #define CAP_MAX_BYTES   256
+#ifndef CAP_FAIL_DRAIN
+#define CAP_FAIL_DRAIN  0   // bench only (-DCAP_FAIL_DRAIN=1): act as if the writer task got no memory
+#endif
 #define CAP_HDR_BYTES   15
 #define WIFI_SLOTS      8192   // ~2.2 MB PSRAM: absorbs bursts of dense air
 #define BLE_SLOTS       2048   // ~0.55 MB PSRAM
@@ -90,6 +93,16 @@ static volatile bool needDetectorRestart = false;
 static uint32_t      capEndMs           = 0;
 static TaskHandle_t  drainTaskHandle    = NULL;
 static TaskHandle_t  hopTaskHandle      = NULL;
+
+// Set while startCapture() runs. A START that lands then is the app re-sending
+// the one being served; queued, it would run as a second capture after this one.
+static volatile bool     capStarting     = false;
+// The drain task's last pass. A writer stuck in a card or radio call holds locks
+// nobody can take back, so captureTick() reboots the board, which is what a
+// person would do -- but without losing the rest of the drive (2026-12-29: a
+// board sat "busy" with a 0-byte file and no detection until power was pulled).
+static volatile uint32_t drainBeatMs     = 0;
+#define CAP_STUCK_MS 30000   // longest legit pass is a few seconds (a blocked BLE send, a slow card)
 
 static volatile bool     capStartPending = false;
 static volatile uint32_t capStartSecs    = 0;
@@ -152,9 +165,11 @@ void requestCapture(uint32_t durationSecs, bool toSd) {
     // already uses from this task throughout the router, so it is safe here.
     if (capturing) { capReply("{\"cap\":{\"error\":\"busy\"}}"); return; }
     portENTER_CRITICAL(&capStartMux);
-    capStartSecs = durationSecs;
-    capStartSd = toSd;
-    capStartPending = true;
+    if (!capStarting) {
+        capStartSecs = durationSecs;
+        capStartSd = toSd;
+        capStartPending = true;
+    }
     portEXIT_CRITICAL(&capStartMux);
 }
 
@@ -296,6 +311,7 @@ static void emitSlot(const CapSlot* s) {
 static uint32_t drainRing(CapRing* r, uint32_t budget) {
     uint32_t n = 0;
     while (r->tail != r->head && n < budget) {
+        drainBeatMs = millis();   // per record: the final flush can be thousands of them
         emitSlot(&r->slots[r->tail]);
         r->tail = (r->tail + 1) % r->n;
         n++;
@@ -352,6 +368,9 @@ static void emitStat(bool done) {
 }
 
 static void captureHopTask(void*) {
+    // Created before the radio is touched; startCapture() releases it. Woken
+    // with `capturing` still false means the start failed: fall through and exit.
+    ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
     // The list was built by startCapture() (the C5: same schedule as the
     // detector for its band, so a capture hears what the detector hears).
     // A lock parks on one channel until cleared.
@@ -378,8 +397,10 @@ static void captureHopTask(void*) {
 }
 
 static void captureDrainTask(void*) {
+    ulTaskNotifyTake(pdTRUE, portMAX_DELAY);   // see captureHopTask()
     uint32_t lastStat = millis();
     while (true) {
+        drainBeatMs = millis();
         // Higher WiFi budget than BLE: WiFi is where the volume (and the target)
         // is. Bounded per pass so the stat/timer checks still run under load.
         drainRing(&wifiRing, 300);
@@ -460,16 +481,39 @@ static void startCapture(uint32_t durationSecs, bool toSd) {
         capSdBytes = (uint32_t)n;
     }
 
-    stopWatchersWatch();   // capture owns the single promiscuous callback
-
-    if (!ringAlloc(&wifiRing, WIFI_SLOTS) || !ringAlloc(&bleRing, BLE_SLOTS)) {
+    // Everything that can fail for memory happens here, before the detector is
+    // touched. The tasks used to be created last and unchecked: a drain task that
+    // never existed left `capturing` set for good, so every START said busy, STOP
+    // did nothing, the file stayed 0 bytes and the detector stayed off.
+    // Hop first: a hop task whose drain task failed just exits when woken.
+#if CONFIG_IDF_TARGET_ESP32C5
+    // Single core: xTaskCreatePinnedToCore(..., 1) asserts at boot. Same value as
+    // hardware_manager.h's SWEEP_TASK_CORE -- not included here, since pulling
+    // that header into this file adds hardware_manager.h/mode_manager.h tokens to
+    // the S3 preprocessed output that the S3 gate rejects.
+    const BaseType_t core = tskNO_AFFINITY;
+#else
+    const BaseType_t core = 1;
+#endif
+    TaskHandle_t hop = NULL, drain = NULL;
+    const char* why = NULL;
+    if (!ringAlloc(&wifiRing, WIFI_SLOTS) || !ringAlloc(&bleRing, BLE_SLOTS)) why = "psram alloc failed";
+    else if (xTaskCreatePinnedToCore(captureHopTask, "CapHop", 4096, NULL, 1, &hop, core) != pdPASS) why = "out of memory";
+    else if (CAP_FAIL_DRAIN || xTaskCreatePinnedToCore(captureDrainTask, "CapDrain", 8192, NULL, 2, &drain, core) != pdPASS) why = "out of memory";
+    if (why) {
+        if (hop) xTaskNotifyGive(hop);
         ringFree(&wifiRing);
         ringFree(&bleRing);
-        if (toSd) sdStreamClose();
-        capReply("{\"cap\":{\"error\":\"psram alloc failed\"}}");
-        startWatchersWatch();
+        if (toSd) { sdStreamClose(); sdRemove(sdName); }   // header only: nothing in it
+        char e[48];
+        snprintf(e, sizeof(e), "{\"cap\":{\"error\":\"%s\"}}", why);
+        capReply(e);
         return;
     }
+    hopTaskHandle = hop;
+    drainTaskHandle = drain;
+
+    stopWatchersWatch();   // capture owns the single promiscuous callback
 
     stopRequested = false;
 #if CONFIG_IDF_TARGET_ESP32C5
@@ -536,17 +580,9 @@ static void startCapture(uint32_t durationSecs, bool toSd) {
 #endif
     bleScanStart();
 
-#if CONFIG_IDF_TARGET_ESP32C5
-    // Single core: xTaskCreatePinnedToCore(..., 1) asserts at boot. Same value as
-    // hardware_manager.h's SWEEP_TASK_CORE -- not included here, since pulling
-    // that header into this file adds hardware_manager.h/mode_manager.h tokens to
-    // the S3 preprocessed output that the S3 gate rejects.
-    xTaskCreatePinnedToCore(captureHopTask,   "CapHop",   4096, NULL, 1, &hopTaskHandle,   tskNO_AFFINITY);
-    xTaskCreatePinnedToCore(captureDrainTask, "CapDrain", 8192, NULL, 2, &drainTaskHandle, tskNO_AFFINITY);
-#else
-    xTaskCreatePinnedToCore(captureHopTask,   "CapHop",   4096, NULL, 1, &hopTaskHandle,   1);
-    xTaskCreatePinnedToCore(captureDrainTask, "CapDrain", 8192, NULL, 2, &drainTaskHandle, 1);
-#endif
+    drainBeatMs = millis();
+    xTaskNotifyGive(hop);
+    xTaskNotifyGive(drain);
 
     char ack[96];
     if (toSd) snprintf(ack, sizeof(ack), "{\"cap\":{\"started\":true,\"secs\":%u,\"file\":\"%s\"}}", (unsigned)durationSecs, sdName);
@@ -598,6 +634,13 @@ bool isCapturingToUsb() {
 }
 
 void captureTick() {
+    // Signed: the drain task outranks loop() and can stamp a newer beat between
+    // the two reads. The handle, not `capturing`: the final flush can stick too.
+    if (drainTaskHandle != NULL && (int32_t)(millis() - drainBeatMs) > CAP_STUCK_MS) {
+        // No capReply() here: the stuck task may hold the very lock it needs.
+        if (Serial) Serial.println("[CAP] writer stuck; restarting");
+        ESP.restart();
+    }
     // Resume the detector FIRST. A START that arrived while the previous
     // capture's drain task was still cleaning up must never race a fresh
     // startCapture() against that cleanup (I1) -- processing the restart
@@ -624,7 +667,9 @@ void captureTick() {
         capStartPending = false;
         secs = capStartSecs;
         toSd = capStartSd;
+        capStarting = true;
         portEXIT_CRITICAL(&capStartMux);
         startCapture(secs, toSd);
+        capStarting = false;
     }
 }
