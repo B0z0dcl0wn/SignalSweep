@@ -4561,7 +4561,7 @@
             if (ble) { cancelReconnect(); await disconnectDevice(); }
             showPairInfo('Add a phone', (ble ? 'This phone let go of the board. ' : '') +
                 'On the new phone, tap Connect within 2 minutes and type the PIN.' +
-                (ble ? " Tap Connect here when you're done." : ''), '');
+                (ble ? " Tap Connect here when you're done." : ' If another phone is using the board, tap Disconnect on it first.'), '');
         }
         // Over the cable: the board hands us its Bluetooth address, and the
         // pairing runs beside the cable session, which must survive it.

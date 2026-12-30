@@ -37,6 +37,9 @@ All notable changes to SignalSweep are recorded here.
   all phones over Bluetooth opens the pairing window first; either could otherwise
   lock out an owner with no cable. Android hangs up within a second on a board that
   forgot it, so two of those in a row say "forget it, then pair again".
+- **One Bluetooth slot, one trust flag:** setting a PIN by cable drops whoever is
+  connected (they got in with no PIN), `CMD:PAIR` by cable frees the slot for the new
+  phone, and a second BOOT tap no longer advertises beside a live link.
 - **Known limit:** someone who copies a paired phone's Bluetooth address can make the
   board forget that phone while the window is open or shut. They get no access.
 - Bench, both boards: 50 of 50 paired reconnects (about 0.65 s to data), 60 pushes in

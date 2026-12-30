@@ -185,7 +185,9 @@ static volatile uint32_t linkSince = 0;
 // they write NVS or start a pairing, and none of it belongs on the host task.
 static char          pinReq[7] = "";       // new PIN, "" = remove
 static volatile bool pinReqDue = false;
+static volatile bool pinReqViaBle = false;
 static volatile bool pairReq = false;      // CMD:PAIR
+static volatile bool pairReqViaBle = false;
 static volatile bool forgetReq = false;    // CMD:FORGET
 static volatile bool authReq = false;      // CMD:AUTH from an untrusted link
 static volatile bool lockedDue = false;    // an untrusted link sent something else
@@ -233,7 +235,7 @@ static volatile char     sdRmName[13]  = "";
 
 // Which transport the command being routed arrived on. Set by the BLE onWrite
 // callback around processIncomingCommand(); USB commands run on loop() with it
-// clear. Only used to size bulk lines, so a rare mix-up (a USB command routed
+// clear. Only used to size bulk lines (never for security), so a rare mix-up (a USB command routed
 // while a BLE write is in flight) just picks a different line size.
 static volatile bool cmdViaBle = false;
 // The NimBLE host task, recorded by onWrite. notifyChunk() may only wait
@@ -828,7 +830,9 @@ void openAdvertisingWindow() {
     advWindowEndMs = millis() + ADV_WINDOW_MS;
     triggerLedFlash(0, 120, 255, 400);
     playConnectionChirp();
-    startNusAdvertising();
+    // Never beside a live link: linkTrusted is one flag for one phone. The
+    // window outlives a refused stranger, and onDisconnect advertises again.
+    if (!deviceConnected) startNusAdvertising();
     ESP_LOGI(TAG, "Advertising window open for %u s", (unsigned)(ADV_WINDOW_MS / 1000));
 }
 
@@ -857,6 +861,7 @@ static int onBondStore(struct ble_store_status_event* e, void* arg) {
 }
 
 static void pairTick() {
+    bool drop = false;
     if (pinReqDue) {
         Preferences prefs;
         bool ok = prefs.begin(BLE_ID_NVS_NS, false);
@@ -868,7 +873,12 @@ static void pairTick() {
         if (ok) {
             // Turning it on opens the window, so the phone that set the PIN can
             // pair. Its link stays trusted: a cancelled prompt can be retried.
-            if (pinReq[0] && !pinOn) pairOpen(pairWin, millis());
+            // Set by cable, whoever is on Bluetooth got in with no PIN: out.
+            if (pinReq[0] && !pinOn) {
+                pairOpen(pairWin, millis());
+                applyPairSecurity(true);   // before the reply: the phone may act on it at once
+                if (!pinReqViaBle && deviceConnected) { linkTrusted = false; drop = true; }
+            }
             if (!pinReq[0]) pairDone(pairWin);
             pinCode = (uint32_t)strtoul(pinReq, nullptr, 10);
             pinOn = pinReq[0] != 0;
@@ -885,6 +895,8 @@ static void pairTick() {
         else {
             pairOpen(pairWin, millis());
             applyPairSecurity(true);   // before the reply: the phone may act on it at once
+            // One link only: by cable, a connected phone makes room for the new one.
+            if (!pairReqViaBle && deviceConnected) { linkTrusted = false; drop = true; }
             uint8_t m[6];
             esp_read_mac(m, ESP_MAC_BT);
             char buf[80];
@@ -894,7 +906,6 @@ static void pairTick() {
         }
     }
 
-    bool drop = false;
     if (forgetReq) {
         forgetReq = false;
         for (int i = NimBLEDevice::getNumBonds() - 1; i >= 0; i--)
@@ -1114,6 +1125,7 @@ void processIncomingCommand(const String& rawCommand) {
             else if (p[0] && getRandomMacEnabled())    sendReply("{\"pinerr\":\"random address\"}");
             else if (!pinReqDue) {
                 strlcpy(pinReq, p, sizeof(pinReq));
+                pinReqViaBle = nimbleHostTask && xTaskGetCurrentTaskHandle() == nimbleHostTask;
                 pinReqDue = true;
             }
         }
@@ -1206,6 +1218,7 @@ void processIncomingCommand(const String& rawCommand) {
         } else if (rawStr == "CMD:PAIR") {
             // Let one more phone in: from the cable or a trusted phone only,
             // which is what reaching this router already means.
+            pairReqViaBle = nimbleHostTask && xTaskGetCurrentTaskHandle() == nimbleHostTask;
             pairReq = true;
         } else if (rawStr == "CMD:FORGET") {
             forgetReq = true;

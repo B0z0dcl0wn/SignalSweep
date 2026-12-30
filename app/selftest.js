@@ -201,6 +201,14 @@ console.log('[signalsweep self-test] app reads every CMD:CFG field: ok');
     if (!/if \(pinAsked\) \{ pairDone\(pairWin\); bleScanExpectStop\(\); \}/.test(auth) || !/if \(bleScanExpect > 0\)[\s\S]*?else \{\n\s*bleScanRestarts\+\+;/.test(mm))
         pinFail.push('a pairing counts as a scan failure');
     if (!/void bleSerialTick\(\) \{\n    pairTick\(\);/.test(src)) pinFail.push('bleSerialTick() must run pairTick() first');
+    if (!/pinReq\[0\] && !pinOn\) \{[\s\S]*?applyPairSecurity\(true\);[\s\S]*?if \(!pinReqViaBle && deviceConnected\) \{ linkTrusted = false; drop = true; \}[\s\S]*?sendConfigReply\(\)/.test(tick))
+        pinFail.push('a PIN set by cable must drop whoever is on Bluetooth, and bonding must be on before the reply');
+    if ((src.match(/ReqViaBle = nimbleHostTask && xTaskGetCurrentTaskHandle\(\) == nimbleHostTask;/g) || []).length !== 2)
+        pinFail.push('cable or Bluetooth must be told by the running task; cmdViaBle can be raced');
+    if (!/if \(!pairReqViaBle && deviceConnected\) \{ linkTrusted = false; drop = true; \}/.test(tick))
+        pinFail.push('CMD:PAIR by cable must free the one Bluetooth slot');
+    if (!/if \(!deviceConnected\) startNusAdvertising\(\);/.test(body(/void openAdvertisingWindow\(\) \{[\s\S]*?\n\}/)))
+        pinFail.push('a second BOOT tap can let a second phone in beside the first');
     // NimBLE 1.4 (S3) re-advertises by itself after a disconnect unless told not to.
     if (!src.includes('pServer->advertiseOnDisconnect(false);')) pinFail.push('going receive-only over Bluetooth makes the S3 advertise again');
     if (pinFail.length) { console.log('FAIL: PIN pairing:', pinFail); process.exit(1); }
