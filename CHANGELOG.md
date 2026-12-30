@@ -33,6 +33,9 @@ All notable changes to SignalSweep are recorded here.
   Neither version drops the oldest phone when all three slots are full, so a fourth
   worked once and was never saved (`onBondStore()`). 2.x also stops the scan to
   store a phone; that restart is not counted in `scan_restarts`.
+- **First connect asks:** a board with no PIN opens "Protect this board" (Set PIN /
+  Not now), once per board on each phone. No cable, and no factory PIN: everyone
+  would know it, and a stranger who paired first would survive the change.
 - **In the app:** a first pairing that fails turns the PIN back off, and forgetting
   all phones over Bluetooth opens the pairing window first; either could otherwise
   lock out an owner with no cable. Android hangs up within a second on a board that

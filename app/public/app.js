@@ -4437,7 +4437,7 @@
             showPairInfo(...LOCK_INFO[kind]);
         }
         // One button (none if `label` is empty) and Close.
-        function showPairInfo(title, text, label, act) {
+        function showPairInfo(title, text, label, act, close = 'Close') {
             const modal = document.getElementById('lock-info-modal');
             if (!modal) return;
             document.getElementById('lock-info-title').textContent = title;
@@ -4445,6 +4445,7 @@
             const btn = document.getElementById('lock-info-act');
             btn.hidden = !label;
             btn.textContent = label;
+            document.getElementById('lock-info-close').textContent = close;
             btn.onclick = () => { modal.classList.remove('active'); act(); };
             modal.classList.add('active');
         }
@@ -4498,7 +4499,8 @@
                 if (seen.includes(id)) return;
                 localStorage.setItem('pinHinted', JSON.stringify(seen.concat(id).slice(-20)));
             } catch (e) { return; }
-            showToast('Anyone nearby can connect to this board. Set a PIN in Settings.', 'lock');
+            showPairInfo('Protect this board', 'Anyone nearby can connect to it and change its settings. Pick a six-digit PIN and only your phones can. You can also do this later in Settings > Board PIN.',
+                'Set PIN', () => { showTab('settings'); showSetting('pin'); }, 'Not now');
         }
 
         // Same rule as pinValid() on the board.
@@ -6243,7 +6245,7 @@
                                      capResentSet: v => { capResent = v; }, cardCapRows, handleSdList, setConn: v => { connectionType = v; },
                                      capSetFocus, capSummarize, CAP_KINDS, CAP_MIX, capMixBucket, liveCapReset, capIngest,
                                      capIngestUsbLine, capApplyCardFrame, capRate, capPaintLive, liveCap: () => liveCap });
-            window.__lockT = () => ({ lockPlan, onBoardLocked, pinOk, tryReconnect, cfgSeen: () => cfgSeen, wantConnection: () => wantConnection,
+            window.__lockT = () => ({ lockPlan, onBoardLocked, pinOk, suggestPin, setPinUi, showTab, currentSetting: () => currentSetting, tryReconnect, cfgSeen: () => cfgSeen, wantConnection: () => wantConnection,
                                       setLink: (d, want) => { bleDevice = d; connectionType = d ? 'BLE' : null; wantConnection = want; } });
             window.__signalsweepSelfTest = async function () {
                 const results = {};

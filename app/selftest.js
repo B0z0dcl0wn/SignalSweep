@@ -1844,6 +1844,30 @@ console.log('[signalsweep self-test] site survey live capture: ok');
     if (typeof global.__lockT !== 'function' || !global.__lockT().pinOk) pf.push('pinOk missing');
     else for (const [p, want] of [['482913', true], ['012345', true], ['123456', false], ['111111', false], ['12345', false], ['1234567', false], ['12a456', false], ['', false]])
         if (global.__lockT().pinOk(p) !== want) pf.push(`pinOk('${p}') is not ${want}`);
+    // First connect to a board with no PIN: a popup that stays until answered,
+    // once per board, never over the cable or on firmware without a PIN.
+    if (typeof global.__lockT !== 'function' || !global.__lockT().suggestPin) pf.push('suggestPin missing');
+    else {
+        const els = {}, keep = [global.document.getElementById, global.document.querySelectorAll], T = global.__lockT();
+        const el = id => { const on = new Set(); return { id, style: {}, dataset: {}, textContent: '', classList: { add: c => on.add(c), remove: c => on.delete(c), contains: c => on.has(c), toggle: (c, f) => (f ? on.add(c) : on.delete(c)) } }; };
+        global.document.getElementById = id => (els[id] = els[id] || el(id));
+        global.document.querySelectorAll = () => [];
+        global.scrollTo = global.scrollTo || noop;
+        const shown = () => { const m = global.document.getElementById('lock-info-modal').classList, was = m.contains('active'); m.remove('active'); return was; };
+        const visit = (id, pin) => { T.setLink(id ? { deviceId: id } : null, false); T.setPinUi(pin, 0); T.suggestPin(); return shown(); };
+        if (visit('PIN-OLD', undefined)) pf.push('older firmware was offered a PIN');
+        if (visit(null, false)) pf.push('a cable link was offered a PIN');
+        if (visit('PIN-ON', true)) pf.push('a board with a PIN was offered one');
+        if (!visit('PIN-A', false)) pf.push('first connect must open the PIN popup');
+        const act = els['lock-info-act'] || {}, no = els['lock-info-close'] || {};
+        if (act.textContent !== 'Set PIN' || no.textContent !== 'Not now') pf.push('PIN popup buttons: ' + act.textContent + ' / ' + no.textContent);
+        if (act.onclick) act.onclick();
+        if (T.currentSetting() !== 'pin') pf.push('Set PIN must open Settings > Board PIN');
+        if (visit('PIN-A', false)) pf.push('the same board asked twice');
+        if (!visit('PIN-B', false)) pf.push('a second board must ask too');
+        T.setPinUi(null); T.setLink(null, false); T.showTab('sweep');
+        [global.document.getElementById, global.document.querySelectorAll] = keep;
+    }
     if (pf.length) { console.log('FAIL: Board PIN page:', pf); process.exit(1); }
     console.log('[signalsweep self-test] Board PIN page: ok');
 }
