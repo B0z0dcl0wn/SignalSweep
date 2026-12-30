@@ -34,6 +34,9 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/file_paths"></meta-data>
         </provider>
+
+        <!-- Keeps the Bluetooth link up with the screen off (KeepAlive.java). -->
+        <service android:name=".KeepAlive$Watch" android:exported="false" android:foregroundServiceType="connectedDevice" />
     </application>
 
     <!-- Permissions -->
@@ -53,4 +56,8 @@
     <!-- Camera: only the consented "log this camera" evidence photo path. -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <!-- KeepAlive: runs only while the app holds or is looking for a board. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
 </manifest>

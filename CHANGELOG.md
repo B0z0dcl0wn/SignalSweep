@@ -44,6 +44,14 @@ All notable changes to SignalSweep are recorded here.
 - **C5: a paired computer was locked out on most reconnects** (3 of 4 on the bench). It
   encrypts so early that NimBLE 2.x reports "secured" before "connected", and our
   connect handler then reset the trust. It now reads the link's own state.
+- **Android: the link stays up in your pocket.** Android froze the app about 20 s after
+  the screen went off, and the board dropped. A small foreground service
+  (`KeepAlive.java`) now runs exactly while the app holds or is looking for a board,
+  behind a silent notification that never shows on a locked screen or names a board.
+  Disconnect or swiping the app away stops it. That alone was not enough: WebView stops
+  a hidden page dead after 60 s, service or not (61 updates, then none, while Bluetooth
+  kept delivering), so `PocketWebView` doesn't tell it the window was hidden.
+  Devices unheard for 10 minutes now leave the app's memory.
 - **Opening the app connects by itself** to the board used last. It used to pick up only
   a link Android still held and otherwise always showed the connect screen. If the
   board doesn't answer, that screen opens and the app keeps trying behind it. Picking
