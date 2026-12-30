@@ -4440,6 +4440,7 @@
         function showPairInfo(title, text, label, act, close = 'Close') {
             const modal = document.getElementById('lock-info-modal');
             if (!modal) return;
+            closeConnModal();
             document.getElementById('lock-info-title').textContent = title;
             document.getElementById('lock-info-text').textContent = text;
             const btn = document.getElementById('lock-info-act');
@@ -4499,7 +4500,7 @@
                 if (seen.includes(id)) return;
                 localStorage.setItem('pinHinted', JSON.stringify(seen.concat(id).slice(-20)));
             } catch (e) { return; }
-            showPairInfo('Protect this board', 'Anyone nearby can connect to it and change its settings. Pick a six-digit PIN and only your phones can. You can also do this later in Settings > Board PIN.',
+            showPairInfo('Protect this board', 'Right now, anyone nearby with the app can connect to your SignalSweep and change its settings. Set a six-digit PIN so only your phones can connect.',
                 'Set PIN', () => { showTab('settings'); showSetting('pin'); }, 'Not now');
         }
 
@@ -5317,40 +5318,19 @@
         }
 
         function checkApiSupport() {
-            const bleBadge = document.getElementById('bleSupportBadge');
-            const serialBadge = document.getElementById('serialSupportBadge');
-            // The Android app talks BLE through the Capacitor plugin and has no
-            // Web Bluetooth at all; "Not Supported" there read as broken.
-            if (window.Capacitor && window.Capacitor.isNativePlatform()) {
-                bleBadge.className = 'api-badge ok'; bleBadge.textContent = 'Native BLE';
-            } else if ('bluetooth' in navigator) {
-                bleBadge.className = 'api-badge ok'; bleBadge.textContent = 'Supported';
-            } else {
-                bleBadge.className = 'api-badge warn'; bleBadge.textContent = 'Not Supported';
-                // Said here, before anyone taps the button that can't work.
+            // Said before anyone taps the button that can't work. The Android app
+            // has its own Bluetooth and no Web Bluetooth, so never there.
+            if (!isNativeApp() && !('bluetooth' in navigator)) {
                 const help = document.getElementById('connHelp');
                 if (help) { help.textContent = noBluetoothHelp(navigator, window.isSecureContext); help.hidden = false; }
             }
-            // Two different transports reach the same cable: WebSerial in a
-            // desktop browser, and the Android USB host stack through the
-            // plugin. Show the button wherever either exists, and hide it
-            // where neither does rather than offering a control whose only
-            // outcome is an alert.
+            // Two transports reach the same cable: WebSerial in a desktop
+            // browser, the Android USB host stack through the plugin. No button
+            // where neither exists.
             const serialBtn = document.getElementById('btnConnSerial');
-            const serialSub = document.getElementById('connSerialSub');
-            const usbNative = nativeUsbAvailable();
-            const usbWeb = 'serial' in navigator;
-            if (usbNative || usbWeb) {
-                serialBadge.className = 'api-badge ok';
-                serialBadge.textContent = usbNative ? 'Native USB host' : 'Supported';
-                if (serialSub) serialSub.textContent = usbNative
-                    ? 'USB-C cable, 115200 baud'
-                    : '115200 baud serial stream';
-                if (serialBtn) serialBtn.hidden = false;
-            } else {
-                serialBadge.className = 'api-badge warn'; serialBadge.textContent = 'Not Supported';
-                if (serialBtn) serialBtn.hidden = true;
-            }
+            if (serialBtn) serialBtn.hidden = !(nativeUsbAvailable() || 'serial' in navigator);
+            const note = document.getElementById('connApiNote');
+            if (note) note.hidden = isNativeApp();
         }
 
         // Backdrop click and Escape close whatever modal is open. Settings is
@@ -5491,6 +5471,9 @@
         }
 
         async function connectNativeBluetooth() {
+            const wasTrying = wantConnection;
+            let picked = false;
+            cancelReconnect();
             setConnState('warn', 'Connecting…');
             try {
                 await window.BleClient.initialize({ androidNeverForLocation: true });
@@ -5519,6 +5502,8 @@
                 const device = await window.BleClient.requestDevice({
                     services: [NUS_SERVICE_UUID], optionalServices: [NUS_SERVICE_UUID]
                 });
+                picked = true;
+                await reconnectTry;
                 // Picking a board the OS is already connected to throws; that
                 // is success, not failure.
                 try { await window.BleClient.connect(device.deviceId, () => onDeviceDisconnected('ble link dropped')); } catch (e) { /* already connected */ }
@@ -5535,6 +5520,7 @@
                 // "connecting" dot without the "Device disconnected" toast.
                 if (/cancelled/i.test(msg)) {
                     renderStatusStrip();
+                    if (wasTrying && !picked && !connectionType) { wantConnection = true; scheduleReconnect(); }
                     return;
                 }
                 updateConnectionUI(false);
@@ -5715,6 +5701,7 @@
         // The modal button. Same shape as connectWebBluetooth forking to
         // connectNativeBluetooth: one control, the platform picks the path.
         async function connectUsb() {
+            cancelReconnect();
             if (nativeUsbAvailable()) return connectNativeUsb();
             return connectWebSerial();
         }
@@ -6035,6 +6022,7 @@
         let wantConnection = false;
         let reconnectTimer = null;
         let reconnectDelay = 0;
+        let reconnectTry = null;     // the attempt in flight; a manual pick waits for it
 
         function rememberDevice(deviceId) {
             if (!deviceId) return;
@@ -6053,9 +6041,25 @@
             reconnectTimer = setTimeout(async () => {
                 reconnectTimer = null;
                 if (!wantConnection) return;
-                const ok = await tryReconnect();
-                if (!ok) scheduleReconnect();
+                reconnectTry = tryReconnect();
+                if (!(await reconnectTry)) scheduleReconnect();
             }, reconnectDelay);
+        }
+        // Launch: straight to the board used last. False = show the connect
+        // screen; the retries go on behind it, so a board switched on later
+        // connects by itself. A manual pick stops them (cancelReconnect).
+        async function connectLastBoard() {
+            let last = null;
+            try { last = localStorage.getItem(LAST_DEVICE_KEY); } catch (e) {}
+            if (!last || !isNativeApp()) return false;
+            wantConnection = true;
+            reconnectDelay = 0;
+            setConnState('warn', 'Connecting…');
+            reconnectTry = tryReconnect();
+            if (await reconnectTry) return true;
+            if (!wantConnection) return true;   // locked message up, or the owner chose another way in
+            scheduleReconnect();
+            return false;
         }
         async function tryReconnect() {
             try {
@@ -6068,6 +6072,9 @@
                     if (!id) { try { id = localStorage.getItem(LAST_DEVICE_KEY); } catch (e) {} }
                     if (!id) return false;
                     await window.BleClient.connect(id, () => onDeviceDisconnected('ble link dropped'));
+                    // Called off while connecting: let go, or this board stays
+                    // held by a link nobody can see.
+                    if (!wantConnection) { await window.BleClient.disconnect(id); return false; }
                     await subscribeNative(id);
                     bleDevice = { deviceId: id };
                     updateConnectionUI(true, 'BLE');
@@ -6214,7 +6221,7 @@
             renderScope();
             setTimeout(async () => {
                 await reconcileConnection();
-                if (!connectionType) openConnModal();
+                if (!connectionType && !(await connectLastBoard())) openConnModal();
             }, 600);
 
             setTimeout(() => {
@@ -6245,7 +6252,7 @@
                                      capResentSet: v => { capResent = v; }, cardCapRows, handleSdList, setConn: v => { connectionType = v; },
                                      capSetFocus, capSummarize, CAP_KINDS, CAP_MIX, capMixBucket, liveCapReset, capIngest,
                                      capIngestUsbLine, capApplyCardFrame, capRate, capPaintLive, liveCap: () => liveCap });
-            window.__lockT = () => ({ lockPlan, onBoardLocked, pinOk, suggestPin, setPinUi, showTab, currentSetting: () => currentSetting, tryReconnect, cfgSeen: () => cfgSeen, wantConnection: () => wantConnection,
+            window.__lockT = () => ({ lockPlan, onBoardLocked, pinOk, suggestPin, setPinUi, showTab, connectLastBoard, cancelReconnect, currentSetting: () => currentSetting, tryReconnect, cfgSeen: () => cfgSeen, wantConnection: () => wantConnection,
                                       setLink: (d, want) => { bleDevice = d; connectionType = d ? 'BLE' : null; wantConnection = want; } });
             window.__signalsweepSelfTest = async function () {
                 const results = {};

@@ -36,6 +36,12 @@ All notable changes to SignalSweep are recorded here.
 - **First connect asks:** a board with no PIN opens "Protect this board" (Set PIN /
   Not now), once per board on each phone. No cable, and no factory PIN: everyone
   would know it, and a stranger who paired first would survive the change.
+- **Opening the app connects by itself** to the board used last. It used to pick up only
+  a link Android still held and otherwise always showed the connect screen. If the
+  board doesn't answer, that screen opens and the app keeps trying behind it. Picking
+  a board or the cable by hand stops those tries first, so two never race.
+- **Connect screen cut down:** two buttons and a folded "Can't find your board?". The
+  support badges are gone; a browser with no Bluetooth still says so.
 - **In the app:** a first pairing that fails turns the PIN back off, and forgetting
   all phones over Bluetooth opens the pairing window first; either could otherwise
   lock out an owner with no cable. Android hangs up within a second on a board that

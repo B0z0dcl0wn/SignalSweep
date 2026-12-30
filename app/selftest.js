@@ -1440,7 +1440,7 @@ console.log('[signalsweep self-test] attack-gear rules gated by the Attack toggl
     if ((appSrc.match(/bindTooltip\([^)]*MAP_LABEL\)/g) || []).length < 3) ui.push('map markers (you / drone / pilot) lost their permanent labels');
     if (!/#map \{[^}]*isolation:isolate/.test(htmlSrc)) ui.push('#map lost isolation:isolate (Leaflet attribution paints over the tab bar)');
     // The native app said "Web Bluetooth API: Not Supported" under a working Bluetooth button.
-    if (!/isNativePlatform\(\)\) \{\s*bleBadge\.className = 'api-badge ok'; bleBadge\.textContent = 'Native BLE'/.test(appSrc)) ui.push('native app no longer reports its own BLE as supported');
+    if (!/if \(!isNativeApp\(\) && !\('bluetooth' in navigator\)\) \{[^}]*noBluetoothHelp/.test(appSrc)) ui.push('the app may say Bluetooth is missing (it has its own BLE)');
     if (ui.length) { console.log('FAIL: ui polish:', ui); process.exit(1); }
     console.log('[signalsweep self-test] ui polish guards: ok');
 }
@@ -1910,6 +1910,33 @@ console.log('[signalsweep self-test] site survey live capture: ok');
             if (global.__lockT().wantConnection() !== want) lk.push(`two refused reconnects, paired=${bonded}: still trying=${!want}`);
         }
         setLink(null, false);
+        // Launch: straight to the last board. The connect screen is for a phone
+        // with no board yet, or one that doesn't answer (which keeps trying).
+        const { connectLastBoard, cancelReconnect } = global.__lockT();
+        if (!connectLastBoard) lk.push('connectLastBoard missing');
+        else {
+            const realGet = global.document.getElementById, els = {};
+            const el = () => ({ style: {}, dataset: {}, options: [], classList: { add: noop, remove: noop, toggle: noop, contains: () => false }, setAttribute: noop, removeAttribute: noop, appendChild: noop, querySelectorAll: () => [], querySelector: () => null });
+            global.document.getElementById = id => (els[id] = els[id] || el());
+            const launch = async (last, connect) => {
+                const tried = [];
+                if (last) localStorage.setItem('lastBleDeviceId', last); else localStorage.removeItem('lastBleDeviceId');
+                global.BleClient = { isBonded: async () => false, getConnectedDevices: async () => [], startNotifications: async () => {}, write: async () => {},
+                                     disconnect: async id => { tried.push('drop ' + id); }, connect: async id => { tried.push(id); return connect(); } };
+                setLink(null, false);
+                const done = await connectLastBoard(), want = global.__lockT().wantConnection();
+                cancelReconnect(); setLink(null, false);
+                return [done, want, tried.join()].join(' ');
+            };
+            for (const [name, got, want] of [
+                ['last board there', await launch('LAST', async () => {}), 'true true LAST'],
+                ['last board off', await launch('LAST', async () => { throw new Error('Connection timeout.'); }), 'false true LAST'],
+                ['no board yet', await launch(null, async () => {}), 'false false '],
+                ['owner picks another board meanwhile', await launch('LAST', async () => { cancelReconnect(); }), 'true false LAST,drop LAST']])
+                if (got !== want) lk.push(`launch, ${name}: ${got}, not ${want}`);
+            localStorage.removeItem('lastBleDeviceId');
+            global.document.getElementById = realGet;
+        }
         [global.Capacitor, global.BleClient] = keep;
     }
     const pid = body(/function processIncomingData\(dataStr\) \{[\s\S]*?\r?\n        \}\r?\n/);
@@ -1923,6 +1950,8 @@ console.log('[signalsweep self-test] site survey live capture: ok');
                      'This board no longer knows this phone. Forget it in Bluetooth settings, then pair again.',
                      "Pairing didn't finish. Tap Connect to try again."])
         if (!appSrc.includes(t)) lk.push('missing copy: ' + t);
+    if (!/if \(!connectionType && !\(await connectLastBoard\(\)\)\) openConnModal\(\)/.test(appSrc)) lk.push('launch must try the last board before the connect screen');
+    for (const f of ['connectNativeBluetooth', 'connectUsb']) if (!/cancelReconnect\(\)/.test(body(new RegExp('async function ' + f + '\\(\\) \\{[\\s\\S]*?\\r?\\n        \\}\\r?\\n')))) lk.push(f + '() must stop the background reconnect first');
     if (lk.length) { console.log('FAIL: locked board:', lk); process.exit(1); }
     console.log('[signalsweep self-test] locked board: ok');
 }
