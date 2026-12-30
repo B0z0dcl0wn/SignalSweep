@@ -3432,6 +3432,8 @@
             const rndEl  = document.getElementById('cfg-randmac');
             if (nameEl && typeof cfg.ble_name === 'string') nameEl.value = cfg.ble_name;
             if (rndEl) rndEl.checked = !!cfg.rand_mac;
+            pinOn = typeof cfg.pin === 'boolean' ? cfg.pin : null;
+            pinPhones = typeof cfg.phones === 'number' ? cfg.phones : null;
             setRxOnlyUi(!!cfg.rx_only);
             setRadioUi(cfg);
             if (typeof cfg.attack === 'boolean') setAttackUi(cfg.attack);
@@ -4324,6 +4326,10 @@
         // asking. One extra resend per connection, gated on the reply itself
         // (applyConfigToSettings), catches that without retrying forever.
         let timeResyncSent = false;
+
+        // Board PIN state, from CMD:CFG only. null = not connected, or firmware
+        // from before PIN pairing.
+        let pinOn = null, pinPhones = null;
 
         function requestConfig() {
             cfgSeen = false;

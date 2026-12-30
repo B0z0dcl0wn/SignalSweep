@@ -157,6 +157,43 @@ if (cfgKeys.length < 5 || cfgUnread.length) {
 }
 console.log('[signalsweep self-test] app reads every CMD:CFG field: ok');
 
+// PIN pairing: one flag, linkTrusted, stands between a stranger and the board.
+// Every way in and out over BLE has to test it, and nothing but a finished PIN
+// pairing (or having no PIN) may set it.
+{
+    const pinFail = [];
+    const src = readFileSync(new URL('../firmware/src/ble_serial.cpp', import.meta.url), 'utf8').replace(/\r/g, '');
+    const mainFw = readFileSync(new URL('../firmware/src/main.cpp', import.meta.url), 'utf8');
+    const body = re => (src.match(re) || [''])[0];
+    const onWrite = body(/std::string rxValue = [\s\S]*?\n    \}\n/);
+    const gate = onWrite.indexOf('if (!linkTrusted)');
+    if (gate < 0 || gate > onWrite.indexOf('processIncomingCommand(') || gate > onWrite.indexOf('bleLongPending = true'))
+        pinFail.push('onWrite routes a command before checking linkTrusted');
+    if (!/^void sendBleSerial\([^)]*\) \{\n    if \(!linkTrusted\) return;/m.test(src))
+        pinFail.push('sendBleSerial() sends to an untrusted link');
+    if ((src.replace(/^static void bleSendRaw\(.*$/gm, '').match(/\bbleSendRaw\(/g) || []).length !== 2)
+        pinFail.push('bleSendRaw() is used by something other than sendBleSerial() and the locked frame');
+    const trust = body(/static void trustLink\(\) \{[\s\S]*?\n\}/);
+    if (!/linkTrusted = true/.test(trust) || (src.match(/linkTrusted = true/g) || []).length !== 1)
+        pinFail.push('linkTrusted is set outside trustLink()');
+    const auth = body(/static void linkSecured\([\s\S]*?\n\}/);
+    if (!/if \(encrypted && authenticated\)/.test(auth)) pinFail.push('an encrypted link without the PIN is trusted');
+    if (!/if \(!pinOn\) trustLink\(\);/.test(src)) pinFail.push('onConnect trusts a link with a PIN set');
+    const adv = body(/void openAdvertisingWindow\(\) \{[\s\S]*?\n\}/);
+    if (!adv || /pairOpen/.test(adv) || /pairOpen|CMD:PAIR/.test(mainFw))
+        pinFail.push('the BOOT button or boot can open the pairing window');
+    if (!/rawCommand\.indexOf\("\\"pin\\""\) < 0/.test(src)) pinFail.push('the router logs the PIN');
+    const cfgBody = body(/String getBleConfigJson\(\) \{[\s\S]*?\n\}/);
+    if (/pinCode|getString\("pin"/.test(cfgBody) || !/doc\["pin"\] = pinOn;/.test(cfgBody))
+        pinFail.push('CMD:CFG must report whether a PIN is set, never the PIN');
+    const tick = body(/static void pairTick\(\) \{[\s\S]*?\n\}/);
+    for (const call of ['deleteAllBonds(', 'deleteBond(', 'startSecurity('])
+        if (!tick.includes(call) || src.split(call).length !== 2) pinFail.push(call + ') belongs in pairTick() only');
+    if (!/void bleSerialTick\(\) \{\n    pairTick\(\);/.test(src)) pinFail.push('bleSerialTick() must run pairTick() first');
+    if (pinFail.length) { console.log('FAIL: PIN pairing:', pinFail); process.exit(1); }
+    console.log('[signalsweep self-test] PIN pairing gates every BLE path: ok');
+}
+
 // Versions: the app compares its own version to the board's "fw", so both
 // sides must build the string by the same rule from the same tree.
 {
@@ -910,7 +947,7 @@ console.log('[signalsweep self-test] alert log record + write path: ok');
     // the wait cannot be satisfied.
     if (!/xTaskGetCurrentTaskHandle\(\) == nimbleHostTask\s*\?\s*NOTIFY_GIVEUP_HOST_MS\s*:\s*NOTIFY_GIVEUP_MS/.test(nc)) rs.push('notifyChunk no longer waits longer off the NimBLE host task (bulk replies cut at 12 x 512 B on the S3)');
     if (!/nimbleHostTask = xTaskGetCurrentTaskHandle\(\);/.test(bs)) rs.push('onWrite no longer records the NimBLE host task');
-    const sbs = (bs.match(/void sendBleSerial\([\s\S]*?\n\}/) || [''])[0];
+    const sbs = (bs.match(/void bleSendRaw\([^)]*\) \{[\s\S]*?\n\}/) || [''])[0];
     if (!/notifyChunk\(/.test(sbs)) rs.push('sendBleSerial bypasses notifyChunk');
     if (/->notify\(/.test(bs)) rs.push('a bare notify() is back (it drops silently on a full pool)');
     if (!/while \(ok && offset < length\)/.test(sbs)) rs.push('sendBleSerial keeps sending a message after a chunk was given up on');
