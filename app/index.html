@@ -1663,6 +1663,17 @@
         </div>
     </div>
 
+    <!-- A PIN-locked board refused this phone. Text and button come from LOCK_INFO. -->
+    <div class="modal-overlay" id="lock-info-modal">
+        <div class="modal-card">
+            <button class="modal-close-btn" onclick="this.closest('.modal-overlay').classList.remove('active')">&times;</button>
+            <div class="modal-header"><h2 id="lock-info-title"></h2></div>
+            <p class="set-note" id="lock-info-text" style="margin-bottom:1rem"></p>
+            <div class="modal-actions"><button class="ctrl-btn on" id="lock-info-act"></button>
+                <button class="ctrl-btn" onclick="this.closest('.modal-overlay').classList.remove('active')">Close</button></div>
+        </div>
+    </div>
+
     <!-- Old PIN store: one-time convert -->
     <div class="modal-overlay" id="pin-gate-modal">
         <div class="modal-card">

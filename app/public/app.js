@@ -1655,6 +1655,9 @@
             try {
                 const data = JSON.parse(dataStr);
                 rxOk++;
+                // A PIN-locked board sends this and nothing else until we prove
+                // ourselves.
+                if (data.locked) { onBoardLocked(data); return; }
                 // Capture progress / completion frame ({"cap":{...}}).
                 if (data.cap) { capOnFrame(data.cap); return; }
                 // Alert-log readback header / done frame ({"logrd":{...}}).
@@ -3434,6 +3437,7 @@
             if (rndEl) rndEl.checked = !!cfg.rand_mac;
             pinOn = typeof cfg.pin === 'boolean' ? cfg.pin : null;
             pinPhones = typeof cfg.phones === 'number' ? cfg.phones : null;
+            authFails = 0;
             setRxOnlyUi(!!cfg.rx_only);
             setRadioUi(cfg);
             if (typeof cfg.attack === 'boolean') setAttackUi(cfg.attack);
@@ -4347,6 +4351,96 @@
             }, ms));
         }
 
+        // ---- A PIN-locked board ----
+        // The pairing itself is Android's (or the browser's): the app never sees
+        // the PIN on this path. `authFails` counts paired-but-refused attempts on
+        // one board; a CFG reply is the proof that it worked.
+        let authFails = 0, authFailId = null, lockBusy = false, linkGen = 0;
+
+        // bonded: true/false, or null where nobody can tell (a browser).
+        function lockPlan({ bonded, window, authFails }) {
+            if (bonded === false) return window ? 'pair' : 'locked';
+            // One failure is walking out of range. Two in a row on a paired phone
+            // means the board forgot it.
+            if (bonded) return authFails >= 2 ? 'stale' : 'auth';
+            return authFails ? 'locked' : 'auth';
+        }
+
+        // A paired phone was hung up on. True once that means "forgotten".
+        async function boardForgotUs(id) {
+            try { if (!(await window.BleClient.isBonded(id))) return false; } catch (e) { return false; }
+            if (id !== authFailId) { authFailId = id; authFails = 0; }
+            authFails++;
+            if (lockPlan({ bonded: true, window: false, authFails }) !== 'stale') return false;
+            showLockInfo('stale');
+            return true;
+        }
+
+        // Ask for CFG until it lands, the link drops, or time is up.
+        async function waitConfig(ms) {
+            const gen = linkGen, end = Date.now() + ms;
+            requestConfig();
+            for (let i = 1; Date.now() < end; i++) {
+                await new Promise(r => setTimeout(r, 250));
+                if (linkGen !== gen || connectionType !== 'BLE') return false;
+                if (cfgSeen) return true;
+                if (i % 12 === 0) sendCommand({ raw: 'CMD:CFG' });   // typing a PIN outlasts requestConfig's retries
+            }
+            return false;
+        }
+
+        async function onBoardLocked(frame) {
+            if (lockBusy || connectionType !== 'BLE') return;   // it repeats every second
+            lockBusy = true;
+            try {
+                const id = bleDevice && (bleDevice.deviceId || bleDevice.id);
+                const native = !!(window.Capacitor && window.Capacitor.isNativePlatform() && window.BleClient);
+                if (id !== authFailId) { authFailId = id; authFails = 0; }
+                let bonded = null;
+                if (native) try { bonded = !!(await window.BleClient.isBonded(id)); } catch (e) {}
+                const plan = lockPlan({ bonded, window: !!frame.window, authFails });
+                if (plan === 'auth') {
+                    sendCommand({ raw: 'CMD:AUTH' });
+                    if (await waitConfig(native ? 8000 : 35000)) return;
+                    authFails++;
+                    // A browser has no reconnect loop to bring us back here.
+                    if (!native) showLockInfo('locked');
+                    else if (connectionType === 'BLE') sendCommand({ raw: 'CMD:CFG' });   // still up: ask to be told again
+                } else if (plan === 'pair') {
+                    cfgSeen = true;   // stop asking: a write that dies with the link would toast over ours
+                    try {
+                        await window.BleClient.createBond(id, { timeout: 35000 });
+                    } catch (e) {
+                        await disconnectDevice();
+                        showToast("Pairing didn't finish. Tap Connect to try again.", 'alert');
+                        return;
+                    }
+                    await waitConfig(8000);
+                } else showLockInfo(plan);
+            } finally { lockBusy = false; }
+        }
+
+        const LOCK_INFO = {
+            locked: ['This board is locked', "This board is locked. Plug it into this phone with USB-C to pair, or use Add a phone on a phone that's already paired.",
+                     'Connect with USB-C', () => connectUsb()],
+            stale: ['Pair again', 'This board no longer knows this phone. Forget it in Bluetooth settings, then pair again.',
+                    'Bluetooth settings', () => { if (window.BleClient) window.BleClient.openBluetoothSettings().catch(() => {}); }],
+        };
+        function showLockInfo(kind) {
+            cancelReconnect();
+            authFails = 0;   // the next Connect is a fresh try
+            disconnectDevice();
+            const modal = document.getElementById('lock-info-modal');
+            if (!modal) return;
+            const [title, text, label, act] = LOCK_INFO[kind];
+            document.getElementById('lock-info-title').textContent = title;
+            document.getElementById('lock-info-text').textContent = text;
+            const btn = document.getElementById('lock-info-act');
+            btn.textContent = label;
+            btn.onclick = () => { modal.classList.remove('active'); act(); };
+            modal.classList.add('active');
+        }
+
         // The phone sets the board's clock on every connect, so "off by" here
         // means the push was lost or rejected.
         function setClockUi(epoch) {
@@ -5182,13 +5276,22 @@
         // Subscribe to TX notifications for a native BLE device (shared by
         // connect and by reconcileConnection after a resume).
         async function subscribeNative(deviceId) {
-            await window.BleClient.startNotifications(
-                deviceId, NUS_SERVICE_UUID, NUS_TX_UUID,
-                (value) => {
-                    const chunk = new TextDecoder('utf-8').decode(value.buffer);
-                    processIncomingChunk(chunk, true);
-                }
-            );
+            const t0 = Date.now();
+            try {
+                await window.BleClient.startNotifications(
+                    deviceId, NUS_SERVICE_UUID, NUS_TX_UUID,
+                    (value) => {
+                        const chunk = new TextDecoder('utf-8').decode(value.buffer);
+                        processIncomingChunk(chunk, true);
+                    }
+                );
+            } catch (e) {
+                // Runs right after connect(). Android hangs up at once when the
+                // board has forgotten a paired phone, so no locked frame ever
+                // arrives. Losing range takes seconds.
+                if (Date.now() - t0 < 1000 && await boardForgotUs(deviceId)) throw new Error('cancelled: ' + e.message);
+                throw e;
+            }
         }
 
         // Plugin and browser errors are written for developers ("Connection
@@ -5605,7 +5708,7 @@
         // pending means the partial lost its tail -- drop it, or it glues onto
         // this message and both are discarded (bench: a torn push ate the sdls
         // reply after it). Never on USB/serial: a byte stream splits anywhere.
-        const RX_MSG_START = /^(\{"(status|cfg|sdls|sdget|sdrm|cap|logrd|ring|hunt|signatures)"|SDF:|LOG:|CAP:)/;
+        const RX_MSG_START = /^(\{"(status|cfg|sdls|sdget|sdrm|cap|logrd|ring|hunt|signatures|locked|pair|pinerr)"|SDF:|LOG:|CAP:)/;
         function processIncomingChunk(chunk, isBle) {
             if (isBle && rxBuffer && RX_MSG_START.test(chunk)) {
                 rxDropped++;
@@ -5821,6 +5924,7 @@
         function onDeviceDisconnected(why) {
             noteDisconnect(why);
             endLogSessionOnDrop();
+            linkGen++;
             bleDevice = null; gattServer = null; rxCharacteristic = null; txCharacteristic = null;
             serialPort = null; serialReader = null; serialWriter = null;
             // Fire and forget: the cable may already be gone, in which case
@@ -5860,6 +5964,7 @@
             const ras = document.getElementById('row-act-modal');
             if (ras) ras.classList.remove('active');   // its row is gone with liveMatches
             lockCh = 0; paintLock();
+            pinOn = null; pinPhones = null;
             devFw = null; fwBarDismissed = false; paintVersion();   // per board, like the ignore list
             // A readback in flight will never complete once the link is gone --
             // fail it now rather than leave the promise hanging and lock out the
@@ -5970,6 +6075,8 @@
                                      capResentSet: v => { capResent = v; }, cardCapRows, handleSdList, setConn: v => { connectionType = v; },
                                      capSetFocus, capSummarize, CAP_KINDS, CAP_MIX, capMixBucket, liveCapReset, capIngest,
                                      capIngestUsbLine, capApplyCardFrame, capRate, capPaintLive, liveCap: () => liveCap });
+            window.__lockT = () => ({ lockPlan, onBoardLocked, tryReconnect, cfgSeen: () => cfgSeen, wantConnection: () => wantConnection,
+                                      setLink: (d, want) => { bleDevice = d; connectionType = d ? 'BLE' : null; wantConnection = want; } });
             window.__signalsweepSelfTest = async function () {
                 const results = {};
                 // Firmware nudge: major.minor only, never for alpha, no fw = old.

@@ -1808,6 +1808,61 @@ else {
 if (capFail.length) { console.log('FAIL: capture:', capFail); process.exit(1); }
 console.log('[signalsweep self-test] site survey live capture: ok');
 
+// PIN-locked board: what the app does when the board says {"locked":true}.
+{
+    const lk = [], body = re => (appSrc.match(re) || [''])[0];
+    if (typeof global.__lockT === 'function') global.tryReconnect = global.tryReconnect || global.__lockT().tryReconnect;
+    if (typeof global.__lockT !== 'function') lk.push('window.__lockT missing');
+    else {
+        const { lockPlan, onBoardLocked, setLink } = global.__lockT();
+        for (const [bonded, window, authFails, want] of [
+            [true, false, 0, 'auth'], [true, false, 1, 'auth'], [true, true, 2, 'stale'],
+            [false, true, 0, 'pair'], [false, false, 0, 'locked'],
+            [null, false, 0, 'auth'], [null, false, 1, 'locked']]) {
+            const got = lockPlan({ bonded, window, authFails });
+            if (got !== want) lk.push(`lockPlan(${bonded}, ${window}, ${authFails}) = ${got}, not ${want}`);
+        }
+        // A refused pairing: one prompt however many locked frames arrive, then
+        // the link is let go and nothing reconnects behind the user's back.
+        let hushed = false;
+        const calls = [], keep = [global.Capacitor, global.BleClient];
+        global.Capacitor = { isNativePlatform: () => true };
+        global.BleClient = { isBonded: async () => false, disconnect: async () => { calls.push('disconnect'); },
+                             createBond: async (id, o) => { hushed = global.__lockT().cfgSeen(); calls.push('bond ' + o.timeout); throw new Error('Creating bond failed.'); } };
+        setLink({ deviceId: 'AA' }, true);
+        await Promise.all([onBoardLocked({ locked: true, window: true }), onBoardLocked({ locked: true, window: true })]);
+        if (!hushed) lk.push('requestConfig retries still fire while the PIN box is open');
+        if (calls.join() !== 'bond 35000,disconnect') lk.push('refused pairing did: ' + calls.join());
+        if (global.__lockT().wantConnection()) lk.push('a refused pairing keeps reconnecting');
+        // Android hangs up at once on a pairing the board forgot, before any
+        // locked frame. Twice in a row says so; an unpaired phone never does.
+        for (const [bonded, want] of [[true, false], [false, true]]) {
+            global.BleClient = { isBonded: async () => bonded, disconnect: async () => {}, getConnectedDevices: async () => [{ deviceId: 'BB' + bonded }],
+                                 connect: async () => {}, startNotifications: async () => { throw new Error('Not connected to device.'); } };
+            setLink(null, true);
+            await global.tryReconnect();
+            if (!global.__lockT().wantConnection()) lk.push('one refused reconnect already gave up');
+            await global.tryReconnect();
+            if (global.__lockT().wantConnection() !== want) lk.push(`two refused reconnects, paired=${bonded}: still trying=${!want}`);
+        }
+        setLink(null, false);
+        [global.Capacitor, global.BleClient] = keep;
+    }
+    const pid = body(/function processIncomingData\(dataStr\) \{[\s\S]*?\r?\n        \}\r?\n/);
+    if (!(pid.indexOf('data.locked') > 0 && pid.indexOf('data.locked') < pid.indexOf('syncDeviceState(data)')))
+        lk.push('processIncomingData must handle data.locked before syncDeviceState');
+    if (!/cancelReconnect\(\)/.test(body(/function showLockInfo\([\s\S]*?\r?\n        \}\r?\n/))) lk.push('showLockInfo must stop reconnecting');
+    const start = body(/const RX_MSG_START = .*/);
+    for (const k of ['locked', 'pair', 'pinerr']) if (!start.includes(k)) lk.push('RX_MSG_START does not know ' + k);
+    if (!/pinOn = null; pinPhones = null;/.test(body(/function clearLiveState\(\) \{[\s\S]*?\r?\n        \}\r?\n/))) lk.push('the last board\'s PIN state survives a disconnect');
+    for (const t of ["This board is locked. Plug it into this phone with USB-C to pair, or use Add a phone on a phone that's already paired.",
+                     'This board no longer knows this phone. Forget it in Bluetooth settings, then pair again.',
+                     "Pairing didn't finish. Tap Connect to try again."])
+        if (!appSrc.includes(t)) lk.push('missing copy: ' + t);
+    if (lk.length) { console.log('FAIL: locked board:', lk); process.exit(1); }
+    console.log('[signalsweep self-test] locked board: ok');
+}
+
 const results = await global.__signalsweepSelfTest();
 const failed = Object.entries(results).filter(([, v]) => !v).map(([k]) => k);
 console.log('[signalsweep self-test]', results);
