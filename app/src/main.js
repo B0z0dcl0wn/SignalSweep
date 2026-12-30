@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 B0z0dcl0wn and the SignalSweep contributors
 
-import { Capacitor } from '@capacitor/core';
+import { Capacitor, registerPlugin } from '@capacitor/core';
 import { BleClient } from '@capacitor-community/bluetooth-le';
 import { Geolocation } from '@capacitor/geolocation';
 import { App } from '@capacitor/app';
@@ -23,6 +23,8 @@ window.APP_VERSION = import.meta.env.VITE_APP_VERSION;
 window.BleClient = BleClient;
 window.Geolocation = Geolocation;
 window.App = App;
+// Ours (KeepAlive.java), Android only; app.js checks the platform first.
+window.KeepAlive = registerPlugin('KeepAlive');
 // Android has no WebSerial -- the API is simply absent from the platform, not
 // gated behind a flag -- so driving the device over the cable from a phone
 // needs the USB host stack directly. On web this import resolves to a stub

@@ -303,6 +303,7 @@
         // its last advert, and stamping every push "now" kept a camera half a
         // mile back on screen at the RSSI it had beside you.
         const LIVE_STALE_MS = 30000; // board stops reporting at 30 s too
+        const LIVE_FORGET_MS = 600000; // unheard this long: gone from memory too (hours in a pocket)
         const LIVE_FADE_MS = 8000;   // unheard this long: dimmed in place, "Ns ago"
 
         function ingestTargets(targets) {
@@ -336,6 +337,8 @@
                 };
                 maybePin(liveMatches[t.mac]);
             }
+            for (const mac in liveMatches)
+                if (now - liveMatches[mac].ts > LIVE_FORGET_MS && mac !== huntMac) { delete liveMatches[mac]; delete rankAt[mac]; }
         }
 
         // ---- Lens: a filter over what the detector already found -----------
@@ -3441,6 +3444,7 @@
             devRandMac = !!cfg.rand_mac;
             setPinUi(cfg.pin, cfg.phones);
             suggestPin();
+            askNotify();
             authFails = 0;
             setRxOnlyUi(!!cfg.rx_only);
             setRadioUi(cfg);
@@ -4616,7 +4620,7 @@
                 }
                 await window.BleClient.createBond(addr, { timeout: 35000 });
                 rememberDevice(addr);
-                wantConnection = true;   // unplugging goes to Bluetooth by itself
+                setWant(true);   // unplugging goes to Bluetooth by itself
                 requestConfig();
                 showToast('Paired. You can unplug now.');
             } catch (e) {
@@ -5451,6 +5455,7 @@
                 paintIgnoreList();   // connectionType just went null -- repaint the note
                 showToast('Device disconnected', '✕');
             }
+            syncKeepAlive();
         }
 
         // Subscribe to TX notifications for a native BLE device (shared by
@@ -5543,7 +5548,7 @@
                 bleDevice = device;
                 await subscribeNative(device.deviceId);
                 rememberDevice(device.deviceId);
-                wantConnection = true;
+                setWant(true);
                 reconnectDelay = 0;
                 updateConnectionUI(true, 'BLE');
             } catch (err) {
@@ -5553,7 +5558,7 @@
                 // "connecting" dot without the "Device disconnected" toast.
                 if (/cancelled/i.test(msg)) {
                     renderStatusStrip();
-                    if (wasTrying && !picked && !connectionType) { wantConnection = true; scheduleReconnect(); }
+                    if (wasTrying && !picked && !connectionType) { setWant(true); scheduleReconnect(); }
                     return;
                 }
                 updateConnectionUI(false);
@@ -5598,7 +5603,7 @@
                         try { await window.BleClient.connect(device.deviceId, () => onDeviceDisconnected('ble link dropped')); } catch (e) {}
                         bleDevice = device;
                         await subscribeNative(device.deviceId);
-                        wantConnection = true;
+                        setWant(true);
                         reconnectDelay = 0;
                         updateConnectionUI(true, 'BLE');
                     }
@@ -5702,7 +5707,7 @@
             // the queue grew unread (340 chunks in a short doze on the bench)
             // and then decoded all at once on wake. Hidden pages get a timer,
             // which the WebView throttles, so batches stay bounded.
-            if (document.hidden) setTimeout(drainUsbQueue, 50);
+            if (document.hidden || offScreen) setTimeout(drainUsbQueue, 50);
             else requestAnimationFrame(drainUsbQueue);
         }
         function drainUsbQueue() {
@@ -5823,9 +5828,16 @@
                 const { devices } = await window.UsbSerial.listDevices();
                 if ((devices || []).some(d => d.vendorId === USB_VID_ESPRESSIF && d.hasPermission)) {
                     const want = wantConnection;
-                    cancelReconnect();   // not both links at once
-                    await connectNativeUsb();
-                    wantConnection = want;
+                    // Android won't restart the helper with the screen off,
+                    // so it stays up through this pause.
+                    keepAwakeHold = true;
+                    try {
+                        cancelReconnect();   // not both links at once
+                        await connectNativeUsb();
+                    } finally {
+                        keepAwakeHold = false;
+                        setWant(want);
+                    }
                     if (!connectionType) scheduleReconnect();
                 }
             } catch (e) {}
@@ -6066,12 +6078,61 @@
         let reconnectDelay = 0;
         let reconnectTry = null;     // the attempt in flight; a manual pick waits for it
 
+        // ---- Pocket link (KeepAlive.java) ----
+        // Android freezes a background app in ~20 s. While we hold or want a
+        // board, a small service keeps this page running, behind a permanent
+        // notification. The text never says which board or what it found.
+        let keepAwake = null, keepAwakeHold = false;
+        let offScreen = false;   // from Android; document.hidden stays false while the helper runs
+        function setWant(v) { wantConnection = v; syncKeepAlive(); }
+        function syncKeepAlive() {
+            if (!isNativeApp() || !window.KeepAlive || keepAwakeHold) return;
+            const text = !wantConnection ? '' : connectionType ? 'SignalSweep connected' : 'Looking for your SignalSweep';
+            // The board Android watches for while the phone sleeps. None on the
+            // cable: it would open a Bluetooth link beside it.
+            let addr = '';
+            if (connectionType !== 'USB') try { addr = (bleDevice && bleDevice.deviceId) || localStorage.getItem(LAST_DEVICE_KEY) || ''; } catch (e) {}
+            const key = text && text + addr;
+            if (key === keepAwake) return;
+            keepAwake = key;
+            (text ? window.KeepAlive.start({ text, addr }) : window.KeepAlive.stop()).catch(e => {
+                console.warn('keep-alive:', e);
+                keepAwake = null;   // refused off screen; tried again when the app is back
+            });
+        }
+        // Our timers don't run while the phone sleeps (two tries in 15 minutes,
+        // measured), so Android's own Bluetooth watches and says when it's back.
+        let nearBusy = false;
+        async function boardNear() {
+            if (!wantConnection || connectionType || nearBusy) return;
+            nearBusy = true;
+            try {
+                await reconnectTry;   // one already under way joins the same link
+                if (!wantConnection || connectionType) return;
+                if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
+                reconnectDelay = 0;
+                reconnectTry = tryReconnect();
+                if (!(await reconnectTry)) scheduleReconnect();
+            } finally { nearBusy = false; }
+        }
+        // Android 13+. Once per phone; a refusal only hides the notification.
+        function askNotify() {
+            const popup = document.getElementById('lock-info-modal');
+            if (!isNativeApp() || !window.KeepAlive || connectionType !== 'BLE' || offScreen ||
+                (popup && popup.classList.contains('active'))) return;
+            try {
+                if (localStorage.getItem('notifyAsked')) return;
+                localStorage.setItem('notifyAsked', '1');
+            } catch (e) { return; }
+            window.KeepAlive.askNotify().catch(() => {});
+        }
+
         function rememberDevice(deviceId) {
             if (!deviceId) return;
             try { localStorage.setItem(LAST_DEVICE_KEY, deviceId); } catch (e) {}
         }
         function cancelReconnect() {
-            wantConnection = false;
+            setWant(false);
             if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
             reconnectDelay = 0;
         }
@@ -6094,7 +6155,7 @@
             let last = null;
             try { last = localStorage.getItem(LAST_DEVICE_KEY); } catch (e) {}
             if (!last || !isNativeApp()) return false;
-            wantConnection = true;
+            setWant(true);
             reconnectDelay = 0;
             setConnState('warn', 'Connecting…');
             reconnectTry = tryReconnect();
@@ -6234,10 +6295,12 @@
             }
         }
 
+        if (isNativeApp() && window.KeepAlive) window.KeepAlive.addListener('near', boardNear);
         // Re-sync on foreground so a background/resume can't strand the UI.
         if (window.App) {
             window.App.addListener('appStateChange', (state) => {
-                if (state && state.isActive) reconcileConnection();
+                offScreen = !(state && state.isActive);
+                if (!offScreen) { reconcileConnection(); syncKeepAlive(); }
             });
         }
         document.addEventListener('visibilitychange', () => {
@@ -6294,7 +6357,7 @@
                                      capResentSet: v => { capResent = v; }, cardCapRows, handleSdList, setConn: v => { connectionType = v; },
                                      capSetFocus, capSummarize, CAP_KINDS, CAP_MIX, capMixBucket, liveCapReset, capIngest,
                                      capIngestUsbLine, capApplyCardFrame, capRate, capPaintLive, liveCap: () => liveCap });
-            window.__lockT = () => ({ lockPlan, onBoardLocked, pinOk, suggestPin, setPinUi, showTab, connectLastBoard, cancelReconnect, pairThisPhone, reopenUsbQuietly, connectWebBluetooth, friendlyError, setGatt: g => { gattServer = g; }, gotCfg: () => { cfgSeen = true; }, gotPair: p => { lastPair = p; }, currentSetting: () => currentSetting, tryReconnect, cfgSeen: () => cfgSeen, wantConnection: () => wantConnection,
+            window.__lockT = () => ({ boardNear, setOffScreen: v => { offScreen = v; }, setWant, syncKeepAlive, askNotify, updateConnectionUI, ingestTargets, clearLiveState, setHunt: m => { huntMac = m; }, known: m => !!liveMatches[m], lockPlan, onBoardLocked, pinOk, suggestPin, setPinUi, showTab, connectLastBoard, cancelReconnect, pairThisPhone, reopenUsbQuietly, connectWebBluetooth, friendlyError, setGatt: g => { gattServer = g; }, gotCfg: () => { cfgSeen = true; }, gotPair: p => { lastPair = p; }, currentSetting: () => currentSetting, tryReconnect, cfgSeen: () => cfgSeen, wantConnection: () => wantConnection,
                                       setLink: (d, want) => { bleDevice = d; connectionType = d ? 'BLE' : null; wantConnection = want; } });
             window.__signalsweepSelfTest = async function () {
                 const results = {};

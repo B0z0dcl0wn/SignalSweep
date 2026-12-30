@@ -787,7 +787,7 @@ if (!/function onDeviceDisconnected\(why\)[\s\S]{0,1500}?if \(capturing && capTo
 if (/addListener\('backButton'[^\n]*exitApp/.test(appSrc)) usbFail.push('back button finishes the Activity again (exitApp)');
 if (!/async function reconcileConnection\(\) \{(?:(?!getConnectedDevices)[\s\S])*?BleClient\.initialize\(/.test(appSrc)) usbFail.push('reconcileConnection queries BLE before initialize()');
 if (!/async function teardownUsb\(\) \{[\s\S]{0,400}?usbRawQueue = \[\];/.test(appSrc)) usbFail.push('teardownUsb no longer drops queued chunks (stale push repaints a disconnected strip)');
-if (!/if \(document\.hidden\) setTimeout\(drainUsbQueue/.test(appSrc)) usbFail.push('USB drain relies on rAF alone (never runs with the screen off)');
+if (!/if \(document\.hidden \|\| offScreen\) setTimeout\(drainUsbQueue/.test(appSrc)) usbFail.push('USB drain relies on rAF alone (never runs with the screen off)');
 if (usbFail.length) { console.log('FAIL: USB connect/capture recovery:', usbFail); process.exit(1); }
 console.log('[signalsweep self-test] USB connect/capture recovery intact: ok');
 
@@ -1877,6 +1877,86 @@ console.log('[signalsweep self-test] site survey live capture: ok');
     }
     if (pf.length) { console.log('FAIL: Board PIN page:', pf); process.exit(1); }
     console.log('[signalsweep self-test] Board PIN page: ok');
+}
+
+// Pocket link: Android freezes a background app in ~20 s, so a small service
+// keeps it awake. It must run exactly while we hold or want a board.
+{
+    const kf = [], T = global.__lockT(), appSrc = readFileSync(new URL('./public/app.js', import.meta.url), 'utf8');
+    const src = f => { try { return readFileSync(new URL(f, import.meta.url), 'utf8'); } catch (e) { return ''; } };
+    if (!T.setWant || !T.syncKeepAlive || !T.askNotify || !T.updateConnectionUI) kf.push('setWant/syncKeepAlive/askNotify missing');
+    else {
+        const keep = [global.Capacitor, global.KeepAlive, global.BleClient, global.document.getElementById], tick = () => new Promise(r => setTimeout(r, 0)), els = {};
+        const el = () => { const on = new Set(); return { style: {}, dataset: {}, options: [], classList: { add: c => on.add(c), remove: c => on.delete(c), toggle: noop, contains: c => on.has(c) }, setAttribute: noop, removeAttribute: noop, appendChild: noop, querySelectorAll: () => [], querySelector: () => null }; };
+        global.document.getElementById = id => (els[id] = els[id] || el());
+        let calls = [], refuse = false;
+        const said = () => { const c = calls.join(', '); calls = []; return c; };
+        const expect = (name, want) => { const got = said(); if (got !== want) kf.push(`${name}: "${got}", not "${want}"`); };
+        global.KeepAlive = { start: async o => { calls.push(o.text); if (refuse) throw new Error('app is in background'); }, stop: async () => { calls.push('stop'); }, askNotify: async () => { calls.push('ask'); } };
+        global.Capacitor = { isNativePlatform: () => false };
+        T.setLink(null, false); T.setWant(true); T.setWant(false); await tick(); expect('a browser', '');
+        global.Capacitor = { isNativePlatform: () => true };
+        T.setWant(true); T.setWant(true); await tick(); expect('looking', 'Looking for your SignalSweep');
+        T.setLink({ deviceId: 'POCKET' }, true); T.syncKeepAlive(); await tick(); expect('connected', 'SignalSweep connected');
+        T.setLink(null, true); T.syncKeepAlive(); await tick(); expect('dropped', 'Looking for your SignalSweep');
+        T.cancelReconnect(); await tick(); expect('Disconnect', 'stop');
+        refuse = true; T.setWant(true); await tick(); said(); refuse = false;
+        T.syncKeepAlive(); await tick(); expect('refused by Android, back on screen', 'Looking for your SignalSweep');
+        T.cancelReconnect(); await tick(); said();
+        // Asleep, no timer runs: Android itself watches for the board and
+        // wakes us. Which board: ours, and none while on the cable.
+        const addrs = [], tried = [], start0 = global.KeepAlive.start;
+        global.KeepAlive.start = async o => { addrs.push(o.addr); };
+        localStorage.setItem('lastBleDeviceId', 'BELL');
+        T.setWant(true); await tick(); T.cancelReconnect(); await tick();
+        global.__capT().setConn('USB'); T.setWant(true); await tick(); T.cancelReconnect(); T.setLink(null, false); await tick();
+        if (addrs.join() !== 'BELL,') kf.push('board to watch for: ' + addrs.join());
+        global.BleClient = { isBonded: async () => false, getConnectedDevices: async () => [], disconnect: async () => {}, connect: async id => { tried.push(id); throw new Error('Connection timeout.'); } };
+        await T.boardNear(); if (tried.length) kf.push('woken by a board nobody wants');
+        T.setLink({ deviceId: 'BELL' }, true); await T.boardNear(); if (tried.length) kf.push('woken while already connected');
+        T.setLink(null, true); await Promise.all([T.boardNear(), T.boardNear()]);
+        if (tried.join() !== 'BELL') kf.push('board back in range: tried ' + tried.join());
+        T.cancelReconnect(); global.KeepAlive.start = start0; localStorage.removeItem('lastBleDeviceId'); await tick(); said();
+        // Permission: once per phone, Bluetooth only, never over another popup.
+        localStorage.removeItem('notifyAsked');
+        const popup = global.document.getElementById('lock-info-modal').classList, vis = global.document.visibilityState;
+        T.setLink(null, false); T.askNotify(); expect('ask with no board', '');
+        T.setLink({ deviceId: 'POCKET' }, false); popup.add('active'); global.document.visibilityState = 'visible';
+        T.askNotify(); expect('ask over the PIN popup', ''); popup.remove('active');
+        T.setOffScreen(true); T.askNotify(); expect('ask with the screen off', ''); T.setOffScreen(false);
+        T.askNotify(); T.askNotify(); expect('ask', 'ask');
+        global.document.visibilityState = vis; T.setLink(null, false); localStorage.removeItem('notifyAsked');
+        [global.Capacitor, global.KeepAlive, global.BleClient, global.document.getElementById] = keep;
+        // Hours in a pocket: a device unheard for 10 minutes is forgotten.
+        const now = Date.now;
+        T.ingestTargets([{ mac: 'EE:00:01', rssi: -60 }, { mac: 'EE:00:02', rssi: -60 }]); T.setHunt('EE:00:02');
+        Date.now = () => now() + 9 * 60000; T.ingestTargets([]);
+        if (!T.known('EE:00:01')) kf.push('forgot a device after 9 minutes');
+        Date.now = () => now() + 11 * 60000; T.ingestTargets([]); Date.now = now;
+        if (T.known('EE:00:01')) kf.push('a device unheard for 11 minutes is still in memory');
+        if (!T.known('EE:00:02')) kf.push('forgot the device being hunted');
+        T.setHunt(''); T.clearLiveState();
+    }
+    if ((appSrc.match(/\bwantConnection = (?!v;|want;|false;)/g) || []).length || (appSrc.match(/\bwantConnection = v;/g) || []).length !== 1 || (appSrc.match(/\bwantConnection = false;/g) || []).length !== 1)
+        kf.push('wantConnection is written outside setWant()');
+    if (!/offScreen = !\(state && state\.isActive\);\r?\n\s*if \(!offScreen\) \{ reconcileConnection\(\); syncKeepAlive\(\); \}/.test(appSrc)) kf.push('coming back on screen must retry the helper');
+    // WebView stops a hidden page dead after 60 s (measured), so PocketWebView
+    // doesn't tell it. document.hidden then lies: only offScreen is the truth.
+    if (!/<com\.signalsweep\.app\.PocketWebView\s+android:id="@\+id\/webview"/.test(src('./android/app/src/main/res/layout/capacitor_bridge_layout_main.xml'))) kf.push('the page stops 60 s after the screen goes off');
+    if (!/if \(document\.hidden \|\| offScreen\) setTimeout\(drainUsbQueue/.test(appSrc)) kf.push('USB frames wait for a screen that is off');
+    if (!/keepAwakeHold = true;[\s\S]*?finally \{[^}]*keepAwakeHold = false;/.test(appSrc)) kf.push('a cable blip with the screen off stops the helper');
+    const man = src('./android/app/src/main/AndroidManifest.xml'), java = src('./android/app/src/main/java/com/signalsweep/app/KeepAlive.java');
+    const svc = (man.match(/<service[^>]*KeepAlive[^>]*>/) || [''])[0];
+    if (!/exported="false"/.test(svc) || !/foregroundServiceType="connectedDevice"/.test(svc)) kf.push('manifest: KeepAlive service');
+    for (const perm of ['POST_NOTIFICATIONS', 'FOREGROUND_SERVICE', 'FOREGROUND_SERVICE_CONNECTED_DEVICE']) if (!man.includes(`android.permission.${perm}"`)) kf.push('manifest: ' + perm);
+    if (!/VISIBILITY_SECRET/.test(java)) kf.push('the notification shows on a locked screen');
+    if (!/void onTaskRemoved\(/.test(java)) kf.push('swiping the app away must let go of the board');
+    if (!/connectGatt\(this, true,/.test(java) || !/PARTIAL_WAKE_LOCK/.test(java) || !/acquire\(\d+\)/.test(java) || !man.includes('android.permission.WAKE_LOCK"')) kf.push('a sleeping phone does not notice the board coming back');
+    if (!/void onDestroy\(\) \{[^}]*unwatch\(\);/.test(java)) kf.push('Disconnect leaves Android reconnecting by itself');
+    if (/startForegroundService\(/.test(java)) kf.push('startForegroundService + a quick stop crashes the app; use startService');
+    if (!/registerPlugin\(KeepAlive\.class\);[\s\S]*super\.onCreate/.test(src('./android/app/src/main/java/com/signalsweep/app/MainActivity.java'))) kf.push('KeepAlive is not registered before super.onCreate');
+    if (kf.length) { console.log('FAIL: pocket link:', kf); process.exit(1); }
+    console.log('[signalsweep self-test] pocket link: ok');
 }
 
 // PIN-locked board: what the app does when the board says {"locked":true}.
