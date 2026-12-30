@@ -526,6 +526,7 @@ bool rebootDue() {
 #define SERVICE_UUID           "6E400001-B5A3-F393-E0A9-E50E24DCCA9E"
 #define CHARACTERISTIC_UUID_RX "6E400002-B5A3-F393-E0A9-E50E24DCCA9E"
 #define CHARACTERISTIC_UUID_TX "6E400003-B5A3-F393-E0A9-E50E24DCCA9E"
+#define CHARACTERISTIC_UUID_AUTH "6E400004-B5A3-F393-E0A9-E50E24DCCA9E"   // ours, not NUS
 
 static NimBLEServer *pServer = nullptr;
 static NimBLECharacteristic *pTxCharacteristic = nullptr;
@@ -692,7 +693,7 @@ static void linkSecured(bool encrypted, bool authenticated, const NimBLEAddress&
     if (!pinOn) return;
     if (encrypted && authenticated) {
         if (pinAsked) { pairDone(pairWin); bleScanExpectStop(); }
-        if (!linkTrusted) trustLink();
+        if (deviceConnected && !linkTrusted) trustLink();   // else onConnect does it
     } else {
         if (pinAsked || encrypted) pairFail(pairWin);
         if (encrypted) { badPeer = peer; badPeerDue = true; }
@@ -717,15 +718,20 @@ static void applyPairSecurity(bool open) {
 class ServerCallbacks : public NimBLEServerCallbacks {
 #if CONFIG_IDF_TARGET_ESP32C5
     void onConnect(NimBLEServer* pServer, NimBLEConnInfo& connInfo) override {
+        // 2.x reports a connection late. A paired PC encrypts at once, so its
+        // proof can already be in: read it off the link, don't wait for a
+        // callback that has been and gone.
+        const bool secured = connInfo.isEncrypted() && connInfo.isAuthenticated();
 #else
     void onConnect(NimBLEServer* pServer) override {
+        const bool secured = false;   // 1.4 reports the connection first
 #endif
         linkSince = millis();
         linkTrusted = false;
         pinAsked = false;
         deviceConnected = true;
         ESP_LOGI(TAG, "BLE Client Connected");
-        if (!pinOn) trustLink();
+        if (!pinOn || secured) trustLink();
     }
 
     // NimBLE asks here only while its own stored passkey is the default, so
@@ -1423,6 +1429,14 @@ void bleSerialInit() {
         NIMBLE_PROPERTY::WRITE | NIMBLE_PROPERTY::WRITE_NR
     );
     pRxCharacteristic->setCallbacks(&rxCallbacks);
+
+    // For browsers: Windows ignores our security request (CMD:AUTH), but asks
+    // for the PIN when a page reads something that needs it. Holds nothing.
+    // Last in the service, so the handles phones have cached don't move.
+    pService->createCharacteristic(
+        CHARACTERISTIC_UUID_AUTH,
+        NIMBLE_PROPERTY::READ | NIMBLE_PROPERTY::READ_ENC | NIMBLE_PROPERTY::READ_AUTHEN
+    );
 
     pService->start();
 
