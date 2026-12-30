@@ -52,6 +52,7 @@ void pauseBle(bool pause);
 void bleScanStart();
 void bleScanStop();
 void bleScanTick();   // 1 Hz, from the detector task
+void bleScanExpectStop();   // a phone just paired: the C5's library stops the scan to store it
 uint32_t getBleScanRestarts();   // self-restarts this boot (CMD:CFG scan_restarts)
 
 /**

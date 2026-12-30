@@ -689,7 +689,7 @@ static void trustLink() {
 static void linkSecured(bool encrypted, bool authenticated, const NimBLEAddress& peer) {
     if (!pinOn) return;
     if (encrypted && authenticated) {
-        if (pinAsked) pairDone(pairWin);
+        if (pinAsked) { pairDone(pairWin); bleScanExpectStop(); }
         if (!linkTrusted) trustLink();
     } else {
         if (pinAsked || encrypted) pairFail(pairWin);
@@ -835,7 +835,7 @@ void openAdvertisingWindow() {
 // Everything PIN pairing does off the NimBLE host task.
 // Straight to the store: NimBLE 2.x's own bond delete refuses a phone that shared
 // its identity key while the board scans or advertises, which is always.
-static void erasePhone(const NimBLEAddress& a) {
+static int erasePhone(const NimBLEAddress& a) {
     ble_addr_t peer;
     peer.type = a.getType();
 #if CONFIG_IDF_TARGET_ESP32C5
@@ -843,7 +843,17 @@ static void erasePhone(const NimBLEAddress& a) {
 #else
     memcpy(peer.val, a.getNative(), sizeof(peer.val));
 #endif
-    ble_store_util_delete_peer(&peer);
+    return ble_store_util_delete_peer(&peer);
+}
+
+// All three slots full: the new phone replaces the oldest. The library's own
+// handler fails at this (S3: its lookup errors with more than one phone; C5:
+// refuses while scanning), and the new phone would work once, never saved.
+static int onBondStore(struct ble_store_status_event* e, void* arg) {
+    if (e->event_code == BLE_STORE_EVENT_OVERFLOW && NimBLEDevice::getNumBonds() > 0 &&
+        (e->overflow.obj_type == BLE_STORE_OBJ_TYPE_OUR_SEC || e->overflow.obj_type == BLE_STORE_OBJ_TYPE_PEER_SEC))
+        return erasePhone(NimBLEDevice::getBondedAddress(0));
+    return ble_store_util_status_rr(e, arg);
 }
 
 static void pairTick() {
@@ -1371,6 +1381,7 @@ void bleSerialInit() {
     ESP_LOGI(TAG, "Initializing BLE Serial Service (Nordic UART Service)...");
     if (usbTxMutex == NULL) usbTxMutex = xSemaphoreCreateMutex();
 
+    ble_hs_cfg.store_status_cb = onBondStore;
     pServer = NimBLEDevice::createServer();
 #if CONFIG_IDF_TARGET_ESP32C5
     // NimBLE 2.x deletes a callbacks object it is handed unless told not to;

@@ -194,6 +194,12 @@ console.log('[signalsweep self-test] app reads every CMD:CFG field: ok');
         pinFail.push('pairings must be erased with erasePhone(), in pairTick()');
     if (!/if \(forgetReq\) \{[\s\S]*?linkTrusted = false;[\s\S]*?drop = true;/.test(tick))
         pinFail.push('forgetting all phones leaves the connected one in control');
+    // Both NimBLE versions fail to drop the oldest phone themselves, so a 4th was never saved.
+    if (!/BLE_STORE_EVENT_OVERFLOW[\s\S]*?return erasePhone\(NimBLEDevice::getBondedAddress\(0\)\);/.test(src) || !src.includes('ble_hs_cfg.store_status_cb = onBondStore;'))
+        pinFail.push('a fourth phone must replace the oldest');
+    const mm = readFileSync(new URL('../firmware/src/mode_manager.cpp', import.meta.url), 'utf8').replace(/\r/g, '');
+    if (!/if \(pinAsked\) \{ pairDone\(pairWin\); bleScanExpectStop\(\); \}/.test(auth) || !/if \(bleScanExpect > 0\)[\s\S]*?else \{\n\s*bleScanRestarts\+\+;/.test(mm))
+        pinFail.push('a pairing counts as a scan failure');
     if (!/void bleSerialTick\(\) \{\n    pairTick\(\);/.test(src)) pinFail.push('bleSerialTick() must run pairTick() first');
     if (pinFail.length) { console.log('FAIL: PIN pairing:', pinFail); process.exit(1); }
     console.log('[signalsweep self-test] PIN pairing gates every BLE path: ok');
