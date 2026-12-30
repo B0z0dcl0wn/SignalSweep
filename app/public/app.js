@@ -388,7 +388,9 @@
             } else if (name === 'capture') {
                 if (!capturing) capStat = { wifi: 0, ble: 0, drops: 0, remain: capReqSecs };
                 // Card state is read on open: a card pulled or filled since
-                // connect would otherwise show stale. The reply repaints.
+                // connect would otherwise show stale. The reply repaints, and
+                // asks for the card's captures (setSdUi).
+                sdListed = false;
                 if (connectionType && !capturing) sendCommand({ raw: 'CMD:CFG' });
                 paintCapture();
                 renderFinds();
@@ -1768,8 +1770,8 @@
         function capIsUsb() {
             return connectionType === 'USB' || connectionType === 'SERIAL';
         }
-        function capStamp() {
-            const d = new Date(), p = n => String(n).padStart(2, '0');
+        function capStamp(at) {
+            const d = at || new Date(), p = n => String(n).padStart(2, '0');
             return d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) + '-' +
                    p(d.getHours()) + p(d.getMinutes()) + p(d.getSeconds());
         }
@@ -1978,7 +1980,9 @@
         // immediately) disarms it; silence gets one resend, then an abort.
         let capAckTimer = null;
         const CAP_STALL_MS = 6000;
+        let capResent = false;
         function capArmAck(retried) {
+            capResent = !!retried;
             clearTimeout(capAckTimer);
             capAckTimer = setTimeout(() => {
                 if (!capturing) return;
@@ -2000,6 +2004,7 @@
                 capReleaseWake();
                 showToast(msg, '✕');
                 paintCapture();
+                sdListCaptures();   // show what did reach the card
                 return;
             }
             capturing = false;
@@ -2072,6 +2077,9 @@
                 capRearmStall();
                 return;
             }
+            // "busy" straight after our own resend is the board running the first
+            // START (slow on a card with hundreds of files), not a failure.
+            if (cap.error === 'busy' && capResent) { capResent = false; capRearmStall(); return; }
             if (cap.error) { capAbort('Capture: ' + cap.error, !capToSd); return; }
             // Stall watchdog: the board sends a frame every second. Silence
             // means it rebooted (C5 BT-controller assert) or hung (2026-10-14);
@@ -2103,12 +2111,13 @@
         function capFinishSd(away) {
             capturing = false;
             capReleaseWake();
+            capFileName = null;   // a photo logged now belongs to the card file, not an older phone one
             const total = capStat.wifi + capStat.ble;
-            document.getElementById('cap-summary').textContent = (away
-                ? 'The capture finished while this phone was disconnected. It is saved on the card' + (capSdFile ? ' as ' + capSdFile : '')
+            document.getElementById('cap-done-title').textContent = away ? 'Capture ended' : '✓ Capture saved';
+            document.getElementById('cap-summary').textContent = away
+                ? 'It ended while this phone was disconnected. What reached the card is in the list below' + (capSdFile ? ' as ' + capSdFile : '') + '.'
                 : total + ' packets saved on the card' + (capSdFile ? ' as ' + capSdFile : '') +
-                  (capStat.drops > 0 ? ', ' + capStat.drops + ' dropped' : ', none dropped')) +
-                '. Download it from Settings › Recording › SD card.';
+                  (capStat.drops > 0 ? ', ' + capStat.drops + ' dropped' : ', none dropped') + '. It is in the list below.';
             document.getElementById('cap-path').textContent = '';
             // A photo still logs against a card capture (by its card name);
             // only the adb pull needs a file on the phone. No analysis either:
@@ -2120,7 +2129,8 @@
             document.getElementById('cap-idle').style.display = 'none';
             document.getElementById('cap-running').style.display = 'none';
             document.getElementById('cap-done').style.display = 'block';
-            showToast('Capture saved on the card', '✓');
+            showToast(away ? 'Capture ended while disconnected' : 'Capture saved on the card', away ? '…' : '✓');
+            sdListCaptures();   // the new file joins the list, and its real size is checked
         }
 
         async function capFinish() {
@@ -2136,6 +2146,7 @@
                 path = decodeURIComponent(uri).replace(/^file:\/\//, '');
             } catch (e) {}
             const total = capStat.wifi + capStat.ble;
+            document.getElementById('cap-done-title').textContent = '✓ Capture saved';
             document.getElementById('cap-summary').textContent =
                 total + ' packets (' + capStat.wifi + ' WiFi, ' + capStat.ble + ' BLE)' +
                 (capStat.drops > 0 ? ', ' + capStat.drops + ' dropped — the air was busier than USB could carry' : ', none dropped');
@@ -3166,6 +3177,26 @@
             const m = name.match(/(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2})/);
             return m ? new Date(+m[1], m[2] - 1, +m[3], +m[4], +m[5], +m[6]).toLocaleString() : name;
         }
+        // The board's own captures, for the top of the Capture list (user,
+        // 2026-12-29: one place for captures -- a card capture used to show only
+        // under Settings, so the Capture tab said "No captures yet" after three).
+        const CARD_CAPS_SHOWN = 8;
+        let cardCapsAll = false;
+        function cardCapRows() {
+            const caps = sdFiles.filter(f => sdKind(f.n) === 'Capture');
+            const shown = cardCapsAll ? caps : caps.slice(0, CARD_CAPS_SHOWN);
+            return shown.map(f =>
+                '<div class="scope-row" style="border-left:4px solid var(--accent-cyan)">' +
+                    '<div class="scope-main">' +
+                        '<div class="scope-title">' + esc(f.n.replace(/\.SSC$/, '')) + '</div>' +
+                        '<div class="scope-sub">On the SD card · ' + (f.s ? sdSize(f.s) : 'empty, nothing was recorded') + '</div>' +
+                    '</div>' +
+                    (f.s ? '<button class="set-toggle" data-sd-dl="' + esc(f.n) + '">' + (capNativeFs() ? 'Copy to phone' : 'Download') + '</button>' : '') +
+                    '<button class="scope-del" data-sd-rm="' + esc(f.n) + '" aria-label="Delete capture from the card">✕</button>' +
+                '</div>').join('') +
+                (caps.length > shown.length ? '<button class="ctrl-btn" style="width:100%;margin:6px 0;" onclick="showAllCardCaps()">Show all ' + caps.length + ' on the card</button>' : '');
+        }
+        function showAllCardCaps() { cardCapsAll = true; renderFinds(); }
         // Two lists from one store: past captures (with how many photos were
         // logged against each) on the Capture tab, every logged find on Survey.
         async function renderFinds() {
@@ -3173,19 +3204,21 @@
             const el = document.getElementById('finds-list');
             const surveys = await listSurveys();
             const setCount = (id, n) => { const c = document.getElementById(id); if (c) c.textContent = n; };
-            setCount('caps-count', surveys.length);
+            const cardRows = cardCapRows();   // after the await: sdFiles may have just arrived
+            setCount('caps-count', surveys.length + sdFiles.filter(f => sdKind(f.n) === 'Capture').length);
             setCount('finds-count', findsCache.length);
             const byCap = {};
             findsCache.forEach(f => { byCap[f.capture] = (byCap[f.capture] || 0) + 1; });
-            if (capsEl) capsEl.innerHTML = surveys.length ? surveys.map(s =>
+            if (capsEl) capsEl.innerHTML = cardRows + (surveys.length ? surveys.map(s =>
                 '<div class="scope-row" style="border-left:4px solid var(--accent-cyan)">' +
                     '<div class="scope-main" data-survey="' + esc(s.name) + '" style="cursor:pointer">' +
                         '<div class="scope-title">' + ico('antenna') + ' ' + esc(surveyWhen(s.name)) + (byCap[s.name] ? ' · ' + ico('camera') + ' ' + byCap[s.name] : '') + '</div>' +
-                        '<div class="scope-sub">' + (s.size ? Math.round(s.size / 1024) + ' KB · ' : '') + 'tap to analyze</div>' +
+                        '<div class="scope-sub">On this phone · ' + (s.size ? sdSize(s.size) + ' · ' : '') + 'tap to analyze</div>' +
                     '</div>' +
                     '<button class="scope-del" data-del-survey="' + esc(s.name) + '" aria-label="Delete capture">✕</button>' +
                 '</div>').join('')
-                : '<div class="scope-empty">No captures yet. Start one above.</div>';
+                : cardRows ? '' : '<div class="scope-empty">' + (connectionType ? 'No captures yet. Start one above.'
+                    : 'No captures on this phone. Connect the board to see the ones on its SD card.') + '</div>');
             if (!el) return;
             const html = legacyStoreExists() ? LEGACY_NOTE : '';
             if (!findsCache.length) { el.innerHTML = html + '<div class="scope-empty">No finds yet. Log a device from the Capture tab.</div>'; return; }
@@ -3215,6 +3248,7 @@
                 lastAnalysis = analyzeCaptureText(r.data);
             } catch (e) { showToast('Could not read that survey', '✕'); return; }
             capFileName = name;
+            document.getElementById('cap-done-title').textContent = 'Saved capture';
             document.getElementById('cap-summary').textContent = surveyWhen(name) + ' · ' +
                 (lastAnalysis.wifi + lastAnalysis.ble) + ' packets (' + lastAnalysis.wifi + ' WiFi, ' + lastAnalysis.ble + ' BLE)';
             document.getElementById('cap-path').textContent = 'adb pull "/sdcard/Documents/' + name + '"';
@@ -4322,11 +4356,16 @@
 
         // Optional microSD card. Painted only from the device (CMD:CFG / sdls).
         let sdState = null, sdFree = null;
+        let sdListed = false;   // the Capture tab has asked for this card's list
         function setSdUi(state, free) {
             const el = document.getElementById('sd-status');
             if (typeof state !== 'number') { sdState = null; if (el) el.textContent = 'Card not reported by this firmware'; return; }
             sdState = state; sdFree = typeof free === 'number' ? free : null;
-            if (currentTab === 'capture' && !capturing) paintCapture();
+            if (currentTab === 'capture' && !capturing) {
+                // Only before a finished capture's panel is up: this repaints to idle.
+                if (document.getElementById('cap-done').style.display !== 'block') paintCapture();
+                if (state === 1 && !sdListed) sdListCaptures();
+            }
             if (!el) return;
             const gb = sdFree !== null ? (sdFree / 1024).toFixed(1) + ' GB free' : '';
             // A card pushed in while the board is powered often does not answer
@@ -4350,6 +4389,11 @@
         const SD_BLE_BYTES_PER_SEC = 1300; // measured 2026-09-26, OnePlus 7T
         const SD_PAGE_TIMEOUT_MS = 5000;   // ponytail: measured estimate, refine on the bench
 
+        function sdListCaptures() {
+            if (!connectionType) return;
+            sdListed = true;
+            sendCommand({ raw: 'CMD:SD:LS' });
+        }
         function sdRefresh() {
             if (!connectionType) { showToast('Not connected', '✕'); return; }
             sendCommand({ raw: 'CMD:SD:LS' });
@@ -4361,12 +4405,21 @@
         function handleSdList(o) {
             setSdUi(o.state, o.free);
             sdFiles = (o.files || []).slice().sort(function (a, b) { return a.n < b.n ? 1 : -1; });
+            renderFinds();   // captures belong to the Capture tab
+            // The card has the last word on a capture that just ended: a 0-byte
+            // file means nothing was recorded, whatever the panel said.
+            const mine = !capturing && capSdFile && !capFileName && sdFiles.find(function (f) { return f.n === capSdFile; });
+            if (mine && !mine.s) {
+                document.getElementById('cap-done-title').textContent = 'Nothing was recorded';
+                document.getElementById('cap-summary').textContent = mine.n + ' is empty on the card. Try again, and check the card is seated.';
+            }
             const box = document.getElementById('sd-files');
             if (!box) return;
-            if (!sdFiles.length) { box.innerHTML = '<p class="set-note">' + (o.state === 1 ? 'No files on the card yet.' : 'Card unavailable') + '</p>'; return; }
+            const other = sdFiles.filter(function (f) { return sdKind(f.n) !== 'Capture'; });
+            if (!other.length) { box.innerHTML = '<p class="set-note">' + (o.state === 1 ? 'No session logs on the card yet.' : 'Card unavailable') + '</p>'; return; }
             const note = (typeof o.total === 'number' && o.total > sdFiles.length)
-                ? '<p class="set-note">Showing the newest ' + sdFiles.length + ' of ' + o.total + ' files.</p>' : '';
-            box.innerHTML = note + sdFiles.map(function (f) {
+                ? '<p class="set-note">The card holds ' + o.total + ' files; only the newest are listed.</p>' : '';
+            box.innerHTML = note + other.map(function (f) {
                 return '<div class="set-row sd-file"><span class="sd-name">' + esc(f.n) + ' · ' + sdSize(f.s) + ' · ' + esc(sdKind(f.n)) + '</span>' +
                        '<span class="sd-acts"><button class="set-toggle" data-sd-dl="' + esc(f.n) + '">Download</button>' +
                        '<button class="set-toggle" data-sd-rm="' + esc(f.n) + '">Delete</button></span></div>';
@@ -4456,7 +4509,11 @@
                     // and a stale timer firing after that must not stomp on a
                     // new download that started in the meantime.
                     fail: function (m) { clearTimeout(st.timer); if (sdRx === st) sdRx = null; reject(new Error(m)); },
-                    progress: function () { const el = document.getElementById('sd-status'); if (el) el.textContent = 'Downloading ' + name + ' · ' + Math.round(100 * st.next / Math.max(1, st.size)) + '%'; },
+                    progress: function () {
+                        const msg = 'Copying ' + name + ' · ' + Math.round(100 * st.next / Math.max(1, st.size)) + '%';
+                        const el = document.getElementById('sd-status'); if (el) el.textContent = msg;
+                        capsNote(msg);
+                    },
                     finish: function () { clearTimeout(st.timer); if (sdRx === st) sdRx = null; resolve(st.parts); }
                 };
                 sdRx = st;
@@ -4464,9 +4521,15 @@
             }).catch(function (e) { showToast('Download failed: ' + e.message, '✕'); return null; });
             // Disconnected mid-download: the status line was already repainted
             // for no board, and sdState is the last board's, not this moment's.
+            capsNote('');
             if (connectionType) setSdUi(sdState, sdFree);
             if (!parts) return;
             await sdSaveDownload(name, parts);
+        }
+
+        function capsNote(msg) {
+            const el = document.getElementById('caps-note');
+            if (el) { el.textContent = msg; el.hidden = !msg; }
         }
 
         async function sdSaveDownload(name, parts) {
@@ -4476,8 +4539,11 @@
             let o = 0;
             parts.forEach(function (p) { all.set(p, o); o += p.length; });
             const text = new TextDecoder().decode(all);
+            // Named for when it was captured (the board's header), not when it was
+            // copied; "t=-" means the board never learned the time.
+            const at = new Date((text.slice(0, 200).match(/ t=(\d{4}-[\d:T-]+Z)/) || [])[1] || NaN);
             const out = sdKind(name) === 'Capture'
-                ? 'signalsweep-capture-' + capStamp() + '.sscap'
+                ? 'signalsweep-capture-' + capStamp(isNaN(at) ? null : at) + '.sscap'
                 : 'signalsweep-log-' + capStamp() + '-' + name.replace(/\.CSV$/, '') + '.csv';   // keeps the card's boot number
             // Desktop browser: no Documents folder, so a normal download.
             if (!capNativeFs()) { downloadBlob(new Blob([all]), out); return; }
@@ -5096,7 +5162,9 @@
                 // just dropping the reference here, which would leave the
                 // timer to fire later and reject a promise nothing awaits.
                 if (sdRx) sdRx.fail('disconnected');
-                sdFiles = []; sdRx = null;
+                sdFiles = []; sdRx = null; sdListed = false; cardCapsAll = false;
+                capsNote('');
+                renderFinds();
                 const sdBox = document.getElementById('sd-files');
                 if (sdBox) sdBox.innerHTML = '';
                 renderStatusStrip();
@@ -5893,6 +5961,7 @@
                                      capClearAck: () => { clearTimeout(capAckTimer); capAckTimer = null; }, capOnFrame, capArmResume, capturing: () => capturing, capSdFile: () => capSdFile,
                                      capLinkLost: () => capLinkLost, setLinkLost: v => { capLinkLost = v; },
                                      setCap: (c, sd) => { capturing = c; capToSd = sd; if (!c) liveCap = null; },
+                                     capResentSet: v => { capResent = v; }, cardCapRows, handleSdList, setConn: v => { connectionType = v; },
                                      capSetFocus, capSummarize, CAP_KINDS, CAP_MIX, capMixBucket, liveCapReset, capIngest,
                                      capIngestUsbLine, capApplyCardFrame, capRate, capPaintLive, liveCap: () => liveCap });
             window.__signalsweepSelfTest = async function () {

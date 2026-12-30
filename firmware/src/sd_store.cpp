@@ -4,6 +4,7 @@
 #include "sd_store.h"
 #include <SPI.h>
 #include <SD.h>
+#include "ff.h"
 
 #define SD_DIR "/SIGSWEEP"
 
@@ -118,6 +119,25 @@ bool sdExists(const char* name) {
     return e;
 }
 
+// Walk /SIGSWEEP with FatFs itself: f_readdir() hands back name AND size from
+// the directory entry in one pass. Arduino's openNextFile() re-opens and stats
+// every file by path, and each of those searches the directory again: 251 files
+// took 4.5 s, long enough that the app re-sent its capture start (2026-12-29).
+// "0:" is the only FAT volume we mount (the internal store is LittleFS).
+// Returns false if the directory would not open or a read failed.
+template <typename Fn>
+static bool eachFile(Fn fn) {
+    FF_DIR d;
+    static FILINFO fi;   // carries a 256-byte long-name buffer; callers hold SdLock
+    if (f_opendir(&d, "0:" SD_DIR) != FR_OK) return false;
+    FRESULT r;
+    while ((r = f_readdir(&d, &fi)) == FR_OK && fi.fname[0]) {
+        if (!(fi.fattrib & AM_DIR) && sdValidName(fi.fname)) fn(fi.fname, (uint32_t)fi.fsize);
+    }
+    f_closedir(&d);
+    return r == FR_OK;
+}
+
 // True iff `name` is PREFIX*.EXT (both already upper-case, since sdValidName
 // rejected anything else before this is ever called).
 static bool hasPrefixExt(const char* name, const char* prefix, const char* ext) {
@@ -155,9 +175,6 @@ size_t sdList(SdEntry* out, size_t max, size_t* totalOut) {
     // sdProbe() made this directory, so failing to open it means the card
     // stopped answering (pulled, most likely). Returning a quiet 0 reported a
     // missing card as a healthy empty one, "29.7 GB free" and all.
-    File dir = SD.open(SD_DIR);
-    if (!dir) { fail(); return 0; }
-
     static const size_t KEEP = 64;         // newest kept per rotation family
     static const size_t OTHER_MAX = 32;    // room for anything else valid
     // static, not stack: ~2.7 KB of scratch on top of a caller's own locals
@@ -170,14 +187,9 @@ size_t sdList(SdEntry* out, size_t max, size_t* totalOut) {
     static SdEntry other[OTHER_MAX];
     size_t logN = 0, capN = 0, otherN = 0;
 
-    for (File e = dir.openNextFile(); e; e = dir.openNextFile()) {
-        if (e.isDirectory()) continue;
-        const char* full = e.name();
-        const char* base = strrchr(full, '/');
-        base = base ? base + 1 : full;
-        if (!sdValidName(base)) continue;
-        if (totalOut) (*totalOut)++;
-        uint32_t sz = (uint32_t)e.size();
+    size_t total = 0;
+    bool dir = eachFile([&](const char* base, uint32_t sz) {
+        total++;
         if (hasPrefixExt(base, "LOG", "CSV")) {
             insertTop(logKeep, logN, KEEP, base, sz);
         } else if (hasPrefixExt(base, "CAP", "SSC")) {
@@ -188,7 +200,9 @@ size_t sdList(SdEntry* out, size_t max, size_t* totalOut) {
             other[otherN].size = sz;
             otherN++;
         }
-    }
+    });
+    if (!dir) { fail(); return 0; }
+    if (totalOut) *totalOut = total;
 
     size_t n = 0;
     for (size_t i = 0; i < logN && n < max; i++) out[n++] = logKeep[i];
@@ -232,20 +246,15 @@ bool sdRemove(const char* name) {
 bool sdNextName(const char* pre, const char* ext, char out[13]) {
     SdLock l;
     if (state != SD_OK) return false;
-    File dir = SD.open(SD_DIR);
-    if (!dir) { fail(); return false; }   // see sdList()
     uint32_t maxN = 0;
-    for (File e = dir.openNextFile(); e; e = dir.openNextFile()) {
-        if (e.isDirectory()) continue;
-        const char* full = e.name();
-        const char* base = strrchr(full, '/');
-        base = base ? base + 1 : full;
-        if (!sdValidName(base) || !hasPrefixExt(base, pre, ext)) continue;
+    bool dir = eachFile([&](const char* base, uint32_t) {
+        if (!hasPrefixExt(base, pre, ext)) return;
         uint32_t n = 0;
         const char* p = base + 3;
         for (; *p >= '0' && *p <= '9'; p++) n = n * 10 + (uint32_t)(*p - '0');
         if (*p == '.' && n > maxN) maxN = n;
-    }
+    });
+    if (!dir) { fail(); return false; }   // see sdList()
     if (maxN >= 99999) return false;
     snprintf(out, 13, "%s%05u.%s", pre, (unsigned)(maxN + 1), ext);
     return true;

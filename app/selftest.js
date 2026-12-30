@@ -1574,6 +1574,35 @@ if (typeof global.__capT === 'function' && typeof capT().liveCapReset === 'funct
     if (!/showTab\('capture'\)/.test(fn('openFinder'))) capFail.push('capTab: openFinder does not open the Capture tab');
     if (!/showTab\('survey'\)/.test(appSrc.slice(appSrc.indexOf('function openPins'), appSrc.indexOf('function openPins') + 60))) capFail.push('capTab: pins left Survey');
     if (!/caps-list/.test(fn('renderFinds'))) capFail.push('capTab: renderFinds does not fill the Capture list');
+    // capOnePlace (user, 2026-12-29): card captures are listed on Capture, with
+    // the phone's own; Settings keeps only the session logs.
+    if (!/cardCapRows\(\)/.test(fn('renderFinds'))) capFail.push('capOnePlace: the Capture list leaves out the card');
+    if (!/sdKind\(f\.n\) !== 'Capture'/.test(fn('handleSdList'))) capFail.push('capOnePlace: Settings lists captures again');
+    if (/Settings › Recording/.test(fn('capFinishSd'))) capFail.push('capOnePlace: a finished capture points at Settings');
+    const T = capT();
+    T.handleSdList({ state: 1, free: 100, total: 3, files: [{ n: 'CAP00002.SSC', s: 0 }, { n: 'CAP00003.SSC', s: 224923 }, { n: 'LOG00001.CSV', s: 300 }] });
+    const rows = T.cardCapRows();
+    if (rows.indexOf('CAP00003') < 0 || rows.indexOf('CAP00003') > rows.indexOf('CAP00002')) capFail.push('capOnePlace: card captures missing or not newest first');
+    if (/LOG00001/.test(rows)) capFail.push('capOnePlace: a session log in the capture list');
+    if (/data-sd-dl="CAP00002/.test(rows) || !/nothing was recorded/.test(rows)) capFail.push('capOnePlace: an empty capture is not shown as empty');
+    T.handleSdList({ state: 1, free: 100, total: 0, files: [] });
+    // capBusyResend: busy after our own resend is the first START running.
+    T.setCap(true, true); T.capResentSet(true); T.capOnFrame({ error: 'busy' });
+    if (!T.capturing()) capFail.push('capBusyResend: busy after a resend ended the capture');
+    T.capOnFrame({ error: 'busy' });
+    if (T.capturing()) capFail.push('capBusyResend: a real busy no longer ends the view');
+    T.setCap(false, false); T.capClearAck();
+    // capStartSafe: tasks exist before the detector stops, their creation is
+    // checked, and a stuck writer reboots. A drain task that never existed left
+    // the board "busy", deaf and holding a 0-byte file until power was pulled.
+    const cs = readFileSync(new URL('../firmware/src/mode_capture.cpp', import.meta.url), 'utf8');
+    const sc = (cs.match(/static void startCapture\([\s\S]*?\n\}/) || [''])[0];
+    if ((sc.match(/xTaskCreatePinnedToCore\([^;]*?!= pdPASS/g) || []).length !== 2) capFail.push('capStartSafe: a capture task is created unchecked');
+    if (!(sc.indexOf('captureDrainTask') > 0 && sc.indexOf('captureDrainTask') < sc.indexOf('stopWatchersWatch();'))) capFail.push('capStartSafe: the detector stops before the capture can run');
+    if (!/drainTaskHandle != NULL && \(int32_t\)\(millis\(\) - drainBeatMs\) > CAP_STUCK_MS/.test(cs)) capFail.push('capStartSafe: no stuck-writer guard');
+    // sdOnePass: stat-per-file listing took 4.5 s on a 251-file card.
+    const sdc = readFileSync(new URL('../firmware/src/sd_store.cpp', import.meta.url), 'utf8');
+    if (/openNextFile\(\)[;)]/.test(sdc.replace(/\/\/[^\n]*/g, ''))) capFail.push('sdOnePass: the card listing stats every file again');
 }
 // capPicker (user, 2026-12-02): what to capture is picked, not typed.
 // Long-press a Sweep row -> a sheet with Copy and Capture; Capture carries the

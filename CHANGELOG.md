@@ -4,6 +4,40 @@ All notable changes to SignalSweep are recorded here.
 
 ## [Unreleased]
 
+### Fixed -- A capture that could not start locked the board up
+
+- **Field symptom (2026-12-29):** a card capture left a 0-byte file, every retry
+  said busy, Stop did nothing, and only pulling the power brought the board back.
+  The boot counter showed no crash.
+- **The hole:** `startCapture()` stopped the detector, set `capturing`, and created
+  its writer task last without checking the result. A writer that got no memory
+  left `capturing` set for good, with the detector off. Forcing that failure in
+  the old code gives the same lockup (started, then busy, Stop ignored, no
+  detector pushes). That it was memory in the field is inferred, not observed.
+- The rings and both tasks are now made, and checked, before the detector is
+  touched. A failure answers `{"cap":{"error":"out of memory"}}`, removes the
+  empty file, and the detector never stops.
+- **A writer stuck for 30 s restarts the board** (`CAP_STUCK_MS`): a task blocked in a
+  card or radio call holds locks nobody can release. Settings persist, so
+  detection resumes. Bench (C5, forced hang): restarted at 31 s, detecting at 36 s.
+- A START re-sent while the first is still being served is dropped, not queued
+  as a second capture; the app no longer reads "busy" after its own resend as a
+  failure.
+
+### Changed -- Card captures are on the Capture tab
+
+- The Capture tab listed only files on the phone, so after three good card
+  captures it still said "No captures yet". It now lists the board's card
+  captures with the phone's own, to copy or delete. Settings keeps the session logs.
+- An empty card capture is shown as empty, and a capture that ended while the
+  phone was away no longer claims it was saved. A copied capture is named for
+  when it was recorded, not when it was copied.
+- **Card listing is one directory pass.** Arduino's `openNextFile()` re-opens and
+  stats each file by path; 251 files took 4.5 s, and a capture start waited about
+  as long, right at the app's 5 s resend. `sd_store` now reads names and sizes
+  with FatFs `f_readdir()`. Bench (C5, 252 files): list 4.5 s -> 0.1 s, capture
+  start 4.7 s -> 0.15 s.
+
 ### Fixed -- Three mislabelled / wrong surveillance signatures
 
 - **Dropped Samsung `48:27:ea` from the Flock Wi-Fi OUI list.** It is Samsung

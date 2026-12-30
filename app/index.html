@@ -1160,7 +1160,7 @@
 
                 <div id="cap-running" style="display:none;">
                     <div id="cap-chips" class="cap-chips"><span class="cap-chip rec">&#9679; REC <span id="cap-remain">&mdash;</span></span><span id="cap-state"></span></div>
-                    <div id="cap-linklost" class="set-note cap-linklost" hidden>Link lost. The board is still recording to the card.</div>
+                    <div id="cap-linklost" class="set-note cap-linklost" hidden>Link lost. The board keeps recording to its card without the phone; this updates when it reconnects.</div>
                     <div class="cap-tiles">
                         <div><b id="cap-pkts">0</b><span>packets</span></div>
                         <div><b id="cap-size">0 KB</b><span>file</span></div>
@@ -1180,7 +1180,7 @@
                 </div>
 
                 <div id="cap-done" style="display:none;">
-                    <div style="text-align:center;font-size:1.4rem;margin:8px 0;">✓ Capture saved</div>
+                    <div id="cap-done-title" style="text-align:center;font-size:1.4rem;margin:8px 0;">✓ Capture saved</div>
                     <p class="set-note" id="cap-summary"></p>
                     <div id="cap-analysis" style="margin:10px 0;"></div>
                     <div id="cap-log-step">
@@ -1200,7 +1200,8 @@
 
             <section class="finder-card">
                 <h3 class="set-label">Captures (<span id="caps-count">0</span>)</h3>
-                <p class="set-note">Every capture on this phone, newest first. Tap one to analyze it again or log a photo against it.</p>
+                <p class="set-note">Everything you have captured, on the board's SD card and on this phone, newest first. Copy a card capture to the phone to analyze it.</p>
+                <p class="set-note" id="caps-note" hidden></p>
                 <div id="caps-list" style="margin:0.6rem 0;"></div>
             </section>
         </main>
@@ -1425,7 +1426,8 @@
                 </div>
                 <h3 class="set-label">SD card</h3>
                 <p class="set-note" id="sd-status">Not connected</p>
-                <div class="btn-row"><button class="ctrl-btn" id="sd-refresh" onclick="sdRefresh()">Show card files</button></div>
+                <p class="set-note">Captures are on the Capture tab. The session logs are here.</p>
+                <div class="btn-row"><button class="ctrl-btn" id="sd-refresh" onclick="sdRefresh()">Show session logs</button></div>
                 <div id="sd-files"></div>
                 </section>
 
