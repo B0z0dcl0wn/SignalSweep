@@ -36,6 +36,14 @@ All notable changes to SignalSweep are recorded here.
 - **First connect asks:** a board with no PIN opens "Protect this board" (Set PIN /
   Not now), once per board on each phone. No cable, and no factory PIN: everyone
   would know it, and a stranger who paired first would survive the change.
+- **Pairing from a computer's browser.** Windows ignores the board's request to pair, so
+  Chrome never asked for the PIN and gave up after 30 s. The board now has one extra
+  item (`6E400004`, holds nothing) that needs a PIN-proved link; the page reads it and
+  the browser's own PIN box appears. A computer that never paired is told how at once,
+  and one the board forgot is told to remove the old pairing. Phones don't use it.
+- **C5: a paired computer was locked out on most reconnects** (3 of 4 on the bench). It
+  encrypts so early that NimBLE 2.x reports "secured" before "connected", and our
+  connect handler then reset the trust. It now reads the link's own state.
 - **Opening the app connects by itself** to the board used last. It used to pick up only
   a link Android still held and otherwise always showed the connect screen. If the
   board doesn't answer, that screen opens and the app keeps trying behind it. Picking

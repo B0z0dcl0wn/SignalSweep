@@ -11,6 +11,7 @@
         // app's private storage.
 
         const NUS_SERVICE_UUID = '6e400001-b5a3-f393-e0a9-e50e24dcca9e';
+        const NUS_AUTH_UUID    = '6e400004-b5a3-f393-e0a9-e50e24dcca9e';   // ours: reading it needs the PIN
         const NUS_RX_UUID      = '6e400002-b5a3-f393-e0a9-e50e24dcca9e';
         const BLE_WRITE_CHUNK  = 180;   // bytes per BLE write; see sendCommandNow()
         const NUS_TX_UUID      = '6e400003-b5a3-f393-e0a9-e50e24dcca9e';
@@ -4392,6 +4393,32 @@
             return false;
         }
 
+        // A browser can't say whether it is paired, so remember it. Reading the
+        // protected item is what brings up the PIN box, or, once paired, opens
+        // the link with no box.
+        function webPaired() {
+            try { return JSON.parse(localStorage.getItem('webPaired') || '[]'); } catch (e) { return []; }
+        }
+        // By name: Chrome hands out a new id every session.
+        async function webAuth(name, open) {
+            const paired = webPaired(), known = paired.includes(name);
+            if (!known && !open) { showLockInfo('webLocked'); return; }
+            cfgSeen = true;   // the PIN box is up: hush requestConfig's retries
+            if (!known) showToast('Type the board\'s PIN when your browser asks.', 'lock');
+            try {
+                const svc = await gattServer.getPrimaryService(NUS_SERVICE_UUID);
+                await (await svc.getCharacteristic(NUS_AUTH_UUID)).readValue();
+            } catch (e) {
+                console.warn('webAuth:', e);
+                if (known) { showLockInfo('webStale'); return; }
+                await disconnectDevice();
+                showToast("Pairing didn't finish. Tap Connect to try again.", 'alert');
+                return;
+            }
+            try { localStorage.setItem('webPaired', JSON.stringify(paired.filter(x => x !== name).concat(name).slice(-20))); } catch (e) {}
+            await waitConfig(8000);
+        }
+
         async function onBoardLocked(frame) {
             if (lockBusy || connectionType !== 'BLE') return;   // it repeats every second
             lockBusy = true;
@@ -4401,14 +4428,13 @@
                 if (id !== authFailId) { authFailId = id; authFails = 0; }
                 let bonded = null;
                 if (native) try { bonded = !!(await window.BleClient.isBonded(id)); } catch (e) {}
+                else { await webAuth(bleDevice && bleDevice.name, !!frame.window); return; }
                 const plan = lockPlan({ bonded, window: !!frame.window, authFails });
                 if (plan === 'auth') {
                     sendCommand({ raw: 'CMD:AUTH' });
-                    if (await waitConfig(native ? 8000 : 35000)) return;
+                    if (await waitConfig(8000)) return;
                     authFails++;
-                    // A browser has no reconnect loop to bring us back here.
-                    if (!native) showLockInfo('locked');
-                    else if (connectionType === 'BLE') sendCommand({ raw: 'CMD:CFG' });   // still up: ask to be told again
+                    if (connectionType === 'BLE') sendCommand({ raw: 'CMD:CFG' });   // still up: ask to be told again
                 } else if (plan === 'pair') {
                     cfgSeen = true;   // stop asking: a write that dies with the link would toast over ours
                     try {
@@ -4425,6 +4451,9 @@
 
         const LOCK_INFO = {
             // title, text, button, what it does
+            webLocked: ['This board is locked', "On a phone that's already paired, open Settings > Board PIN and tap Add a phone. Then connect here within 2 minutes. A USB cable works too.",
+                        'Connect with USB', () => connectUsb()],
+            webStale: ['Pair again', "This board no longer knows this computer. Remove it in your computer's Bluetooth settings, then pair again.", ''],
             locked: ['This board is locked', "This board is locked. Plug it into this phone with USB-C to pair, or use Add a phone on a phone that's already paired.",
                      'Connect with USB-C', () => connectUsb()],
             stale: ['Pair again', 'This board no longer knows this phone. Forget it in Bluetooth settings, then pair again.',
@@ -5450,6 +5479,8 @@
         // do next; anything unknown keeps its raw text so it can still be
         // reported. `what` names the step for that fallback.
         const FRIENDLY_ERRORS = [
+            [/Connection attempt failed/i,   // a browser; often an old pairing the board no longer has
+                "The board didn't answer. If this computer was paired with it before, remove it in your computer's Bluetooth settings, then try again."],
             [/timeout|Connection failed|GATT|Service discovery/i,
                 "The board didn't answer. Move closer and try again; if it keeps failing, unplug the board for a few seconds."],
             [/Not connected|disconnected|DEVICE_DISCONNECTED|NO_DEVICE/i,
@@ -5465,7 +5496,8 @@
                 'The port is busy. Close anything else using it (a serial monitor, another tab), then try again.'],
         ];
         function friendlyError(what, err) {
-            const raw = String((err && (err.code || err.message)) || err);
+            // A browser's code is a bare number (19), which tells nobody anything.
+            const raw = String((err && ((typeof err.code === 'string' && err.code) || err.message)) || err);
             const full = raw + ' ' + String((err && err.message) || '');
             const hit = FRIENDLY_ERRORS.find(([re]) => re.test(full));
             return hit ? hit[1] : `${what} failed: ${raw}`;
@@ -5590,8 +5622,8 @@
                 return;
             }
             setConnState('warn', 'Connecting…');
+            let device;   // bleDevice is already cleared by the time a hang-up lands in catch
             try {
-                let device;
                 try {
                     device = await navigator.bluetooth.requestDevice({
                         filters: [
@@ -5617,6 +5649,9 @@
                 updateConnectionUI(true, 'BLE');
             } catch (err) {
                 console.error('Web Bluetooth connection failed:', err);
+                // Connected, then hung up on before we could ask for anything: the
+                // board has forgotten a computer that still holds the old pairing.
+                if (device && webPaired().includes(device.name) && /GATT Server is disconnected/.test(err.message)) { showLockInfo('webStale'); return; }
                 updateConnectionUI(false);
                 if (err.name !== 'NotFoundError') {
                     showToast(friendlyError('Bluetooth connect', err), '✕');
@@ -6259,7 +6294,7 @@
                                      capResentSet: v => { capResent = v; }, cardCapRows, handleSdList, setConn: v => { connectionType = v; },
                                      capSetFocus, capSummarize, CAP_KINDS, CAP_MIX, capMixBucket, liveCapReset, capIngest,
                                      capIngestUsbLine, capApplyCardFrame, capRate, capPaintLive, liveCap: () => liveCap });
-            window.__lockT = () => ({ lockPlan, onBoardLocked, pinOk, suggestPin, setPinUi, showTab, connectLastBoard, cancelReconnect, pairThisPhone, reopenUsbQuietly, gotPair: p => { lastPair = p; }, currentSetting: () => currentSetting, tryReconnect, cfgSeen: () => cfgSeen, wantConnection: () => wantConnection,
+            window.__lockT = () => ({ lockPlan, onBoardLocked, pinOk, suggestPin, setPinUi, showTab, connectLastBoard, cancelReconnect, pairThisPhone, reopenUsbQuietly, connectWebBluetooth, friendlyError, setGatt: g => { gattServer = g; }, gotCfg: () => { cfgSeen = true; }, gotPair: p => { lastPair = p; }, currentSetting: () => currentSetting, tryReconnect, cfgSeen: () => cfgSeen, wantConnection: () => wantConnection,
                                       setLink: (d, want) => { bleDevice = d; connectionType = d ? 'BLE' : null; wantConnection = want; } });
             window.__signalsweepSelfTest = async function () {
                 const results = {};

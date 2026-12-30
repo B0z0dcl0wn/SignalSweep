@@ -166,6 +166,11 @@ console.log('[signalsweep self-test] app reads every CMD:CFG field: ok');
     const mainFw = readFileSync(new URL('../firmware/src/main.cpp', import.meta.url), 'utf8');
     const body = re => (src.match(re) || [''])[0];
     const onWrite = body(/std::string rxValue = [\s\S]*?\n    \}\n/);
+    // Windows proves the PIN before NimBLE 2.x reports the connection, and
+    // onConnect used to wipe that: a paired PC was told the board is locked.
+    if (!/const bool secured = connInfo\.isEncrypted\(\) && connInfo\.isAuthenticated\(\);/.test(src) || !/if \(!pinOn \|\| secured\) trustLink\(\);/.test(src))
+        pinFail.push('onConnect forgets a link that was already secured');
+    if (!/if \(deviceConnected && !linkTrusted\) trustLink\(\);/.test(src)) pinFail.push('trust granted before the connection is reported');
     const gate = onWrite.indexOf('if (!linkTrusted)');
     if (gate < 0 || gate > onWrite.indexOf('processIncomingCommand(') || gate > onWrite.indexOf('bleLongPending = true'))
         pinFail.push('onWrite routes a command before checking linkTrusted');
@@ -178,7 +183,9 @@ console.log('[signalsweep self-test] app reads every CMD:CFG field: ok');
         pinFail.push('linkTrusted is set outside trustLink()');
     const auth = body(/static void linkSecured\([\s\S]*?\n\}/);
     if (!/if \(encrypted && authenticated\)/.test(auth)) pinFail.push('an encrypted link without the PIN is trusted');
-    if (!/if \(!pinOn\) trustLink\(\);/.test(src)) pinFail.push('onConnect trusts a link with a PIN set');
+    // Two ways in, no third: no PIN, or a link both encrypted and PIN-proved.
+    if ((src.match(/trustLink\(\);/g) || []).length !== 2 || (src.match(/\bsecured =/g) || []).length !== 2 || !/const bool secured = false;/.test(src) ||
+        !/deviceConnected = true;[^}]*\n        if \(!pinOn \|\| secured\) trustLink\(\);/.test(src)) pinFail.push('onConnect trusts a link with a PIN set');
     const adv = body(/void openAdvertisingWindow\(\) \{[\s\S]*?\n\}/);
     if (!adv || /pairOpen/.test(adv) || /pairOpen|CMD:PAIR/.test(mainFw))
         pinFail.push('the BOOT button or boot can open the pairing window');
@@ -1909,6 +1916,51 @@ console.log('[signalsweep self-test] site survey live capture: ok');
             await global.tryReconnect();
             if (global.__lockT().wantConnection() !== want) lk.push(`two refused reconnects, paired=${bonded}: still trying=${!want}`);
         }
+        // A browser: Windows ignores the board's own request to pair, so the page
+        // reads the one item that needs a PIN-proved link. Never with the window
+        // shut unless it paired before: that PIN box could only fail.
+        {
+            const { setGatt, gotCfg } = global.__lockT(), realGet = global.document.getElementById, nodes = {};
+            global.document.getElementById = id => (nodes[id] = nodes[id] || { style: {}, dataset: {}, options: [], textContent: '', innerHTML: '', classList: { add: noop, remove: noop, toggle: noop, contains: () => false }, setAttribute: noop, removeAttribute: noop, appendChild: noop, querySelectorAll: () => [], querySelector: () => null });
+            // Windows with an old pairing the board no longer has: refused at once.
+            const refused = global.__lockT().friendlyError('Bluetooth connect', { code: 19, name: 'NetworkError', message: 'Connection Error: Connection attempt failed.' });
+            if (!/remove it in your computer's Bluetooth settings/.test(refused)) lk.push('browser, refused at connect: ' + refused);
+            const caps = [global.Capacitor, global.BleClient];
+            global.Capacitor = global.BleClient = undefined;
+            const meet = async (window, read) => {
+                let reads = 0;
+                nodes['lock-info-title'] = undefined;
+                setGatt({ getPrimaryService: async () => ({ getCharacteristic: async u => { if (!/^6e400004-/.test(u)) throw new Error('wrong item ' + u); return { readValue: async () => { reads++; return read(); } }; } }) });
+                setLink({ id: 'new each session ' + Math.random(), name: 'WEB' }, false);
+                await onBoardLocked({ locked: true, window });
+                const said = (nodes['lock-info-title'] || {}).textContent || '';
+                setLink(null, false); setGatt(null);
+                return reads + ' ' + said;
+            };
+            const no = async () => { throw new Error('GATT Error: Not authorized.'); }, yes = async () => { gotCfg(); };
+            for (const [name, got, want] of [
+                ['window shut, never paired', await meet(false, yes), '0 This board is locked'],
+                ['window open, wrong PIN', await meet(true, no), '1 '],
+                ['still not paired after that', await meet(false, yes), '0 This board is locked'],
+                ['window open, right PIN', await meet(true, yes), '1 '],
+                ['paired, window shut', await meet(false, yes), '1 '],
+                ['the board forgot it', await meet(false, no), '1 Pair again']])
+                if (got !== want) lk.push(`browser, ${name}: "${got}", not "${want}"`);
+            // Windows connects with its old key, the board hangs up at once.
+            for (const [name, want] of [['WEB', 'Pair again'], ['NEW', '']]) {
+                localStorage.setItem('webPaired', '["WEB"]');
+                nodes['lock-info-title'] = undefined;
+                let hangUp = noop;
+                Object.defineProperty(navigator, 'bluetooth', { configurable: true, value: { requestDevice: async () => ({ id: 'new each session', name, addEventListener: (ev, f) => { hangUp = f; }, gatt: { connected: false, disconnect: noop, connect: async () => ({ getPrimaryService: async () => { hangUp(); throw new Error('GATT Server is disconnected. Cannot retrieve services.'); } }) } }) } });
+                await global.__lockT().connectWebBluetooth();
+                const said = (nodes['lock-info-title'] || {}).textContent || '';
+                if (said !== want) lk.push(`browser, hung up on at connect, paired=${name === 'WEB'}: "${said}"`);
+            }
+            delete navigator.bluetooth;
+            localStorage.removeItem('webPaired');
+            global.document.getElementById = realGet;
+            [global.Capacitor, global.BleClient] = caps;
+        }
         setLink(null, false);
         // Launch: straight to the last board. The connect screen is for a phone
         // with no board yet, or one that doesn't answer (which keeps trying).
@@ -1972,6 +2024,8 @@ console.log('[signalsweep self-test] site survey live capture: ok');
         if (!appSrc.includes(t)) lk.push('missing copy: ' + t);
     if (!/if \(!connectionType && !\(await connectLastBoard\(\)\)\) openConnModal\(\)/.test(appSrc)) lk.push('launch must try the last board before the connect screen');
     for (const f of ['connectNativeBluetooth', 'connectUsb']) if (!/cancelReconnect\(\)/.test(body(new RegExp('async function ' + f + '\\(\\) \\{[\\s\\S]*?\\r?\\n        \\}\\r?\\n')))) lk.push(f + '() must stop the background reconnect first');
+    if (!/createCharacteristic\(\s*CHARACTERISTIC_UUID_AUTH,\s*NIMBLE_PROPERTY::READ \| NIMBLE_PROPERTY::READ_ENC \| NIMBLE_PROPERTY::READ_AUTHEN\s*\)/.test(readFileSync(new URL('../firmware/src/ble_serial.cpp', import.meta.url), 'utf8')))
+        lk.push('the board has no item that makes a browser pair');
     if (lk.length) { console.log('FAIL: locked board:', lk); process.exit(1); }
     console.log('[signalsweep self-test] locked board: ok');
 }
