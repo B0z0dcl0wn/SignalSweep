@@ -1934,6 +1934,26 @@ console.log('[signalsweep self-test] site survey live capture: ok');
                 ['no board yet', await launch(null, async () => {}), 'false false '],
                 ['owner picks another board meanwhile', await launch('LAST', async () => { cancelReconnect(); }), 'true false LAST,drop LAST']])
                 if (got !== want) lk.push(`launch, ${name}: ${got}, not ${want}`);
+            // Paired over the cable, then unplugged: Bluetooth takes over by itself.
+            const { pairThisPhone, reopenUsbQuietly, gotPair } = global.__lockT(), C = global.__capT(), usb = global.UsbSerial;
+            const send = C.setSend(o => { if (o.raw === 'CMD:PAIR') setTimeout(() => gotPair({ addr: 'CABLE', secs: 120 }), 0); });
+            const pairByCable = async bond => {
+                global.BleClient = { initialize: async () => {}, isBonded: async () => false, connect: async () => {}, createBond: bond, disconnect: async () => {} };
+                setLink(null, false); C.setConn('USB');
+                await pairThisPhone();
+                return global.__lockT().wantConnection();
+            };
+            if (await pairByCable(async () => { throw new Error('Creating bond failed.'); })) lk.push('a failed cable pairing looks for the board over Bluetooth');
+            if (!(await pairByCable(async () => {})) || localStorage.getItem('lastBleDeviceId') !== 'CABLE') lk.push('after pairing by cable, unplugging must go to Bluetooth');
+            // A cable blip reopens the cable: Bluetooth must not race it, and
+            // must still take over if the board really is gone.
+            C.setConn(null);
+            let raced = null;
+            global.UsbSerial = { listDevices: async () => { if (raced === null) { raced = false; return { devices: [{ vendorId: 0x303A, hasPermission: true }] }; } raced = global.__lockT().wantConnection(); return { devices: [] }; } };
+            await reopenUsbQuietly();
+            if (raced) lk.push('the Bluetooth retry races the cable reopening');
+            if (!global.__lockT().wantConnection()) lk.push('a failed cable reopen gives up on Bluetooth');
+            cancelReconnect(); setLink(null, false); C.setSend(send); global.UsbSerial = usb;
             localStorage.removeItem('lastBleDeviceId');
             global.document.getElementById = realGet;
         }

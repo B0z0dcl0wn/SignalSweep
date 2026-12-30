@@ -40,6 +40,8 @@ All notable changes to SignalSweep are recorded here.
   a link Android still held and otherwise always showed the connect screen. If the
   board doesn't answer, that screen opens and the app keeps trying behind it. Picking
   a board or the cable by hand stops those tries first, so two never race.
+- **Pair over the cable, unplug, done:** the app now looks for the board over
+  Bluetooth once the cable is out, instead of waiting for a Connect tap.
 - **Connect screen cut down:** two buttons and a folded "Can't find your board?". The
   support badges are gone; a browser with no Bluetooth still says so.
 - **In the app:** a first pairing that fails turns the PIN back off, and forgetting
