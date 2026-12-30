@@ -134,6 +134,7 @@ Mute any category you don't care about. It's still detected and listed, just qui
 
 **Private by design**
 - **Keeps its mouth shut.** Receive-only stops its Bluetooth advertising, so it isn't announcing itself to the gear it's hunting. It keeps listening and beeping.
+- **Locks to your phone.** Set a six-digit PIN and only phones you've paired can connect. Nobody else reads it or touches a setting. Off until you turn it on (Settings › Board PIN). Lost the PIN? Plug in USB-C; the cable always works.
 - **No trail.** The app shows what's here right now and forgets it when you disconnect. Vendor names are looked up offline; no MAC ever leaves your phone.
 - **Pins only when you record.** Hit Record and it warns you what a trail of pins gives away, then asks which categories to pin. Turn them all off and it logs without GPS. A pin is saved only where something matched, never in between. Pins, finds and photos live in the app's private storage behind your phone's lock screen, and never ride a cloud backup.
 
