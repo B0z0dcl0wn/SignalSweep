@@ -14,7 +14,7 @@ All notable changes to SignalSweep are recorded here.
   web flasher can add. Leave **Erase** unticked and your settings, rules and log stay.
   The app says so when it meets an older board.
 - **The old version stays until the new one proves itself.** The update goes in the spare
-  slot. A cut-off transfer changes nothing. A new version is on trial for 30 s: a crash, a
+  slot. A lost connection stops the update and changes nothing; reconnect and try again. A new version is on trial for 30 s: a crash, a
   freeze or a power cut brings the old one back.
 - **Trap: Android's USB library throws when its send queue is full** (4096 bytes by default)
   instead of waiting. The first update over a phone's cable died at 86 KB with `IO_ERROR`. The

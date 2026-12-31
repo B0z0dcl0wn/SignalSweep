@@ -55,6 +55,8 @@ One app, two ways to run it:
 - **On Android.** The same app as an APK, over Bluetooth or a USB cable. Grab
   it from [Releases](https://github.com/B0z0dcl0wn/SignalSweep/releases/latest)
   or let `install.py` put it on the phone.
+  It updates the board too: tap **Update board** and stay close. That needs a steady
+  connection. If it drops, the board keeps its old version and you try again.
 
 And you don't need either one: the board beeps on its own.
 

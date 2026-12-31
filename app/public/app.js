@@ -3530,7 +3530,7 @@
             if (bar.hidden) return;
             const board = devFw || 'an older version';
             document.getElementById('fw-bar-msg').textContent = updSay ||
-                (st === 'offer' ? 'Your board is on ' + board + '. This app has ' + fwInfo.ver + '.'
+                (st === 'offer' ? 'Your board is on ' + board + '. This app has ' + fwInfo.ver + '. Updating needs a steady connection, so keep your phone next to the board.'
                  : st === 'website' ? 'Your board is on ' + board + '. One last update from a computer, then it\'s done from here.'
                  : 'Firmware ' + (devFw || '(no version)') + ' is older than this app (' + APP_VERSION + ').');
             document.getElementById('fw-bar-web').hidden = updOn || !!updSay || !old;
