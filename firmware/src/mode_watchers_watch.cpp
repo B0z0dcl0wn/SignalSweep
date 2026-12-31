@@ -3773,6 +3773,9 @@ String getWatchersTargetsJson() {
             // nothing". Fewer, smaller notifications is the difference between
             // the filter-off view working and appearing empty.
             if (t.confidence > 0) {
+                // The phone alerts for exactly what the buzzer did (~7 B, only on rows
+                // that alerted). Repeats while listed, so a lost push loses nothing.
+                if (t.alerted) obj["al"] = 1;
                 obj["count"] = t.count;
                 obj["confidence"] = t.confidence;
                 obj["tier"] = t.tier.length() > 0 ? t.tier : "Possible";

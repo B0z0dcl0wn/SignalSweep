@@ -318,6 +318,7 @@
                     // Associated client's network (filter off, from its data
                     // frames). Kept like ch: the AP's beacon may age out first.
                     net: t.net || (prev ? prev.net : ''),
+                    al: !!t.al,   // the board sounded for this one
                     ap: t.ap, pub: !!t.pub, cid: t.cid, ring: !!t.ring,
                     // Last known channel: a push that omits it (older firmware,
                     // a BLE sighting of a BLE+WiFi device) must not blank the badge.
@@ -1703,6 +1704,7 @@
                 if ('targets' in data) syncDeviceState(data);
                 if (data.targets) {
                     ingestTargets(data.targets);
+                    checkPhoneAlerts();
                     renderScope();
                 }
                 if (data.cfg) {
@@ -3445,6 +3447,8 @@
             setPinUi(cfg.pin, cfg.phones);
             suggestPin();
             askNotify();
+            boardMarksAlerts = !!cfg.al;
+            paintPhoneAlerts();
             authFails = 0;
             setRxOnlyUi(!!cfg.rx_only);
             setRadioUi(cfg);
@@ -3598,7 +3602,7 @@
                 state.classList.toggle('off', on === false);
             }
             const dead = document.getElementById('alerts-dead');
-            if (dead) dead.hidden = !(buzzerOn === false && ledMode === 0);
+            if (dead) dead.hidden = phoneAlerts || !(buzzerOn === false && ledMode === 0);
         }
 
         // What is currently muted, on the Alerts heading itself, so the
@@ -3616,10 +3620,10 @@
             const keys = Object.keys(BEEP_BITS);
             const n = keys.filter(k => (deviceBeepMask & BEEP_BITS[k]) !== 0).length;
             const sound = buzzerOn, light = ledMode !== 0;
-            const icon = n === 0 || (!sound && !light) ? 'bell-off'
-                       : sound && light ? 'bell' : sound ? 'volume' : 'bulb';
+            const icon = n === 0 || (!sound && !light && !phoneAlerts) ? 'bell-off'
+                       : sound === light ? 'bell' : sound ? 'volume' : 'bulb';
             const one = n === 1 ? { alpr: 'ALPR', bodycam: 'body cams', drone: 'drones', tracker: 'trackers', generic: 'other', follow: 'following trackers' }[keys.find(k => deviceBeepMask & BEEP_BITS[k])] : null;
-            const what = !sound && !light ? 'off'
+            const what = !sound && !light && !phoneAlerts ? 'off'
                        : n === 0 ? 'none' : n === keys.length ? 'all' : one || n + '/' + keys.length;
             btn.innerHTML = ico(icon) + ' ' + esc(what);
             btn.classList.toggle('on', icon !== 'bell-off');
@@ -6092,10 +6096,10 @@
             // cable: it would open a Bluetooth link beside it.
             let addr = '';
             if (connectionType !== 'USB') try { addr = (bleDevice && bleDevice.deviceId) || localStorage.getItem(LAST_DEVICE_KEY) || ''; } catch (e) {}
-            const key = text && text + addr;
+            const key = text && text + addr + phoneAlerts;
             if (key === keepAwake) return;
             keepAwake = key;
-            (text ? window.KeepAlive.start({ text, addr }) : window.KeepAlive.stop()).catch(e => {
+            (text ? window.KeepAlive.start({ text, addr, lost: phoneAlerts }) : window.KeepAlive.stop()).catch(e => {
                 console.warn('keep-alive:', e);
                 keepAwake = null;   // refused off screen; tried again when the app is back
             });
@@ -6114,6 +6118,72 @@
                 reconnectTry = tryReconnect();
                 if (!(await reconnectTry)) scheduleReconnect();
             } finally { nearBusy = false; }
+        }
+        // ---- Phone alerts ----
+        // The board's own verdict, passed on: a row it sounded for carries
+        // `al`, muted or not. Nothing here decides what deserves an alert.
+        const ALERT_AGAIN_MS = 120000;   // quiet until unheard this long
+        const ALERT_WORDS = {   // one, several
+            alpr: ['Camera nearby', 'cameras nearby'], bodycam: ['Body cam nearby', 'body cams nearby'],
+            drone: ['Drone nearby', 'drones nearby'], tracker: ['Tracker nearby', 'trackers nearby'],
+            generic: ['Match nearby', 'matches nearby'], follow: ['A tracker is following you', 'trackers are following you'],
+        };
+        let phoneAlerts = false, boardMarksAlerts = null;
+        try { phoneAlerts = localStorage.getItem('phoneAlerts') === '1'; } catch (e) {}
+        const alertHeard = new Map();   // mac -> last heard; memory only
+        function alertType(m) {
+            const c = categoryOf(m.type || m.rule);
+            return c.label === 'Following you' ? 'follow' : c.key === 'other' ? 'generic' : c.key;
+        }
+        function checkPhoneAlerts() {
+            if (!phoneAlerts || !isNativeApp() || !window.KeepAlive) return;
+            const now = Date.now(), live = {}, fresh = new Set();
+            for (const [mac, t] of alertHeard) if (now - t > ALERT_AGAIN_MS) alertHeard.delete(mac);
+            for (const m of Object.values(liveMatches)) {
+                const type = alertType(m);
+                if (!m.al || now - m.ts > LIVE_STALE_MS || !BEEP_BITS[type]) continue;
+                // Muted or ignored since the board marked it.
+                if (deviceBeepMask !== null && !(deviceBeepMask & BEEP_BITS[type])) continue;
+                if (ignoredMacs.has(m.mac.toUpperCase())) continue;
+                (live[type] = live[type] || []).push(m);
+                if (!alertHeard.has(m.mac)) fresh.add(type);
+                alertHeard.set(m.mac, m.ts);
+            }
+            if (!offScreen) return;   // the list is showing it; only remember it was seen
+            for (const type of fresh) {
+                const rows = live[type].sort((a, b) => b.rssi - a.rssi), m = rows[0], r = m.rssi;
+                const near = r >= -55 ? 'very close' : r >= -70 ? 'close' : r >= -85 ? 'near' : 'far';
+                const name = m.name || m.ssid || m.rule;   // never the address
+                window.KeepAlive.alert({
+                    type, title: rows.length > 1 ? rows.length + ' ' + ALERT_WORDS[type][1] : ALERT_WORDS[type][0],
+                    text: name ? name.slice(0, 40) + ', ' + near : near[0].toUpperCase() + near.slice(1),
+                    color: cssColor(categoryOf(m.type || m.rule).color),
+                }).catch(e => console.warn('phone alert:', e));
+            }
+        }
+        function setPhoneAlerts(on) {
+            phoneAlerts = on;
+            try { localStorage.setItem('phoneAlerts', on ? '1' : '0'); } catch (e) {}
+            paintPhoneAlerts();
+            paintAlertRows();
+            setSoundsSummary();
+            syncKeepAlive();
+        }
+        async function togglePhoneAlerts() {
+            if (phoneAlerts) { setPhoneAlerts(false); return; }
+            const r = await window.KeepAlive.askNotify().catch(() => null);
+            if (!r || !r.granted) { showToast('Allow notifications for SignalSweep in Android settings first.', 'alert'); return; }
+            try { localStorage.setItem('notifyAsked', '1'); } catch (e) {}
+            setPhoneAlerts(true);
+        }
+        function paintPhoneAlerts() {
+            const row = document.getElementById('phone-alerts-row'), btn = document.getElementById('btn-phone-alerts');
+            if (!row || !btn) return;
+            row.hidden = !isNativeApp();
+            btn.textContent = phoneAlerts ? 'On' : 'Off';
+            btn.classList.toggle('on', phoneAlerts);
+            btn.classList.toggle('off', !phoneAlerts);
+            document.getElementById('phone-alerts-old').hidden = boardMarksAlerts !== false;
         }
         // Android 13+. Once per phone; a refusal only hides the notification.
         function askNotify() {
@@ -6301,6 +6371,7 @@
             window.App.addListener('appStateChange', (state) => {
                 offScreen = !(state && state.isActive);
                 if (!offScreen) { reconcileConnection(); syncKeepAlive(); }
+                if (!offScreen && phoneAlerts && window.KeepAlive) window.KeepAlive.clearAlerts().catch(() => {});
             });
         }
         document.addEventListener('visibilitychange', () => {
@@ -6322,6 +6393,7 @@
             paintLogSession();
 
             checkApiSupport();
+            paintPhoneAlerts();
             paintRadioChips();
             renderScope();
             setTimeout(async () => {
@@ -6357,7 +6429,7 @@
                                      capResentSet: v => { capResent = v; }, cardCapRows, handleSdList, setConn: v => { connectionType = v; },
                                      capSetFocus, capSummarize, CAP_KINDS, CAP_MIX, capMixBucket, liveCapReset, capIngest,
                                      capIngestUsbLine, capApplyCardFrame, capRate, capPaintLive, liveCap: () => liveCap });
-            window.__lockT = () => ({ boardNear, setOffScreen: v => { offScreen = v; }, setWant, syncKeepAlive, askNotify, updateConnectionUI, ingestTargets, clearLiveState, setHunt: m => { huntMac = m; }, known: m => !!liveMatches[m], lockPlan, onBoardLocked, pinOk, suggestPin, setPinUi, showTab, connectLastBoard, cancelReconnect, pairThisPhone, reopenUsbQuietly, connectWebBluetooth, friendlyError, setGatt: g => { gattServer = g; }, gotCfg: () => { cfgSeen = true; }, gotPair: p => { lastPair = p; }, currentSetting: () => currentSetting, tryReconnect, cfgSeen: () => cfgSeen, wantConnection: () => wantConnection,
+            window.__lockT = () => ({ checkPhoneAlerts, setPhoneAlerts, setBeepUi, boardNear, setOffScreen: v => { offScreen = v; }, setWant, syncKeepAlive, askNotify, updateConnectionUI, ingestTargets, clearLiveState, setHunt: m => { huntMac = m; }, known: m => !!liveMatches[m], lockPlan, onBoardLocked, pinOk, suggestPin, setPinUi, showTab, connectLastBoard, cancelReconnect, pairThisPhone, reopenUsbQuietly, connectWebBluetooth, friendlyError, setGatt: g => { gattServer = g; }, gotCfg: () => { cfgSeen = true; }, gotPair: p => { lastPair = p; }, currentSetting: () => currentSetting, tryReconnect, cfgSeen: () => cfgSeen, wantConnection: () => wantConnection,
                                       setLink: (d, want) => { bleDevice = d; connectionType = d ? 'BLE' : null; wantConnection = want; } });
             window.__signalsweepSelfTest = async function () {
                 const results = {};
