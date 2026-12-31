@@ -3416,7 +3416,8 @@
         let updSay = '';           // progress or result shown in the bar
         let updRestart = false;    // saved, waiting for the board to come back
         let updGot = 0, updMsg = null, updWake = null, updCancel = false;
-        let updWant = null;        // { num, ver, from, name } sent; judged when the board is back
+        let updName = '';          // the board updSay is about
+        let updWant = null;        // { num, ver, said } sent; judged when the board is back
         let updWrite = null;       // selftest's pretend link
         if (typeof window !== 'undefined' && window.Capacitor && window.Capacitor.isNativePlatform())
             fetch('fw/info.json').then(r => r.ok ? r.json() : null).then(i => { fwInfo = i; paintVersion(); }).catch(() => {});
@@ -3445,6 +3446,8 @@
 
         async function sendBoardUpdate() {
             if (updOn) return;
+            updName = devName;
+            const cable = connectionType === 'USB';
             if (capturing || logSession) { updPaint('Stop the recording or capture first, then update.'); return; }
             updOn = true; updRestart = updCancel = false; updGot = 0; updMsg = null; updWant = null;
             const from = devFw || 'its old version';
@@ -3455,7 +3458,7 @@
                 const r = await fetch('fw/' + boardChip + '.ssu');
                 if (!r.ok) throw new Error('no file for this board');
                 const f = new Uint8Array(await r.arrayBuffer()), body = f.subarray(152), size = body.length;
-                const want = { num: fwInfo.num, ver: fwInfo.ver, from, name: devName };
+                const want = { num: fwInfo.num, ver: fwInfo.ver, said: '' };
                 await sendCommand({ ota: bytesToB64(f.subarray(0, 152)) });
                 if (!updMsg) await otaWait(8000);
                 if (!updMsg || updMsg.ota !== 'ready') why = (updMsg && updMsg.why) || 'none';
@@ -3487,6 +3490,16 @@
             capReleaseWake();
             updPaint(updWant ? 'Saved. Your board is restarting...'
                              : (OTA_WHY[why] || OTA_WHY.stopped) + ' Your board is still on ' + from + '.');
+            if (updRestart && cable) reopenAfterUpdate();
+        }
+        // On the cable a restart is an unplug, and Android forgets the USB
+        // permission with it. Ask once when the board is back, never in a loop.
+        async function reopenAfterUpdate() {
+            for (let i = 0; i < 20 && updRestart; i++) {
+                await new Promise(r => setTimeout(r, 1000));
+                if (updRestart && !connectionType && await reopenUsbQuietly(true)) break;
+            }
+            if (updRestart && !connectionType) { updRestart = false; updPaint('Saved. Connect to your board again to finish.'); }
         }
         function cancelBoardUpdate() { updCancel = true; updPaint('Stopping...'); }
 
@@ -3494,9 +3507,12 @@
         // board answers, because a bad version can start and still roll back.
         function judgeUpdate(name) {
             updRestart = false;
-            if (!updWant || name !== updWant.name) return;
-            updSay = verNum(devFw) >= updWant.num ? 'Both on ' + updWant.ver + '.'
+            if (name !== updName) { updSay = ''; updWant = null; return; }
+            if (!updWant) return;
+            const say = verNum(devFw) >= updWant.num ? 'Both on ' + updWant.ver + '.'
                 : 'The update didn\'t start properly, so your board went back to ' + devFw + '.';
+            if (say === updWant.said) return;   // every settings reply lands here; OK must stick
+            updWant.said = updSay = say;
             fwBarDismissed = false;
         }
 
@@ -5950,11 +5966,11 @@
         // screen on, app in front) with the board still enumerated. Reopen
         // once if it is still there; an unplug lists nothing and stays quiet.
         // ponytail: one retry; loop with backoff if blips come in runs.
-        async function reopenUsbQuietly() {
-            if (usbPortId || connectionType) return;
+        async function reopenUsbQuietly(ask) {
+            if (usbPortId || connectionType || (updRestart && !ask)) return;   // reopenAfterUpdate has it
             try {
                 const { devices } = await window.UsbSerial.listDevices();
-                if ((devices || []).some(d => d.vendorId === USB_VID_ESPRESSIF && d.hasPermission)) {
+                if ((devices || []).some(d => d.vendorId === USB_VID_ESPRESSIF && (d.hasPermission || ask))) {
                     const want = wantConnection;
                     // Android won't restart the helper with the screen off,
                     // so it stays up through this pause.
@@ -5967,6 +5983,7 @@
                         setWant(want);
                     }
                     if (!connectionType) scheduleReconnect();
+                    return true;
                 }
             } catch (e) {}
         }
@@ -6563,7 +6580,7 @@
             window.__lockT = () => ({ checkPhoneAlerts, setPhoneAlerts, setBeepUi, boardNear, setOffScreen: v => { offScreen = v; }, setWant, syncKeepAlive, askNotify, updateConnectionUI, ingestTargets, clearLiveState, setHunt: m => { huntMac = m; }, known: m => !!liveMatches[m], lockPlan, onBoardLocked, pinOk, suggestPin, setPinUi, showTab, connectLastBoard, cancelReconnect, pairThisPhone, reopenUsbQuietly, connectWebBluetooth, friendlyError, setGatt: g => { gattServer = g; }, gotCfg: () => { cfgSeen = true; }, gotPair: p => { lastPair = p; }, currentSetting: () => currentSetting, tryReconnect, cfgSeen: () => cfgSeen, wantConnection: () => wantConnection,
                                       setLink: (d, want) => { bleDevice = d; connectionType = d ? 'BLE' : null; wantConnection = want; } });
             window.sendCommandNowT = c => sendCommandNow(c);
-            window.__updT = () => ({ verNum, boardUpdateState, sendBoardUpdate, cancelBoardUpdate, onOta, OTA_WHY, updText: () => updSay,
+            window.__updT = () => ({ verNum, boardUpdateState, sendBoardUpdate, cancelBoardUpdate, dismissFwBar, onOta, OTA_WHY, updText: () => updSay,
                                      judge: (fw, name) => { devFw = fw; judgeUpdate(name); return updSay; },
                                      setUpd: o => { devName = 'SignalSweep'; boardChip = o.chip; fwInfo = o.info; devFw = o.fw; capturing = !!o.busy; updWrite = o.write; } });
             window.__signalsweepSelfTest = async function () {

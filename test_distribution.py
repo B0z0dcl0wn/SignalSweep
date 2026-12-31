@@ -10,9 +10,13 @@ import os
 import csv
 import json
 import re
+import subprocess
+import sys
 from pathlib import Path
 
 import install
+sys.path.insert(0, "firmware")
+from make_update import release_key
 
 ROOT = Path(__file__).resolve().parent
 MANIFEST = json.loads((ROOT / "site/manifest.json").read_text())
@@ -50,7 +54,14 @@ def test_board_updates():
     key, never a private key in the tree."""
     key = (ROOT / "firmware/src/ota_key.h").read_text(encoding="utf-8")
     assert "PRIVATE" not in key and key.count("BEGIN PUBLIC KEY") <= 1, "ota_key.h holds one PUBLIC key"
-    if "BEGIN PUBLIC KEY" not in key:
+    pub = subprocess.run(["openssl", "ecparam", "-name", "prime256v1", "-genkey", "-noout"], check=True, capture_output=True).stdout
+    pub = subprocess.run(["openssl", "pkey", "-pubout"], input=pub, check=True, capture_output=True).stdout.decode().replace("\r", "")
+    good = '#define OTA_RELEASE_KEY "' + pub.replace("\n", "\\n") + '"\n'
+    assert release_key(good) == pub, "a good key is refused"
+    for name, bad in {"empty": '#define OTA_RELEASE_KEY ""\n', "only in a comment": "// " + good + '#define OTA_RELEASE_KEY ""\n',
+                      "no line breaks": good.replace("\\n", ""), "damaged": good.replace("MFkw", "MFkx")}.items():
+        assert release_key(bad) is None, f"a key boards cannot read passes: {name}"
+    if release_key(key) is None:
         # Boards flashed without it would refuse every later update from the app.
         msg = "NO RELEASE KEY: make the update signing key before any release (firmware/src/ota_key.h)"
         assert not os.environ.get("GITHUB_ACTIONS"), msg

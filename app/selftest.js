@@ -230,6 +230,25 @@ console.log('[signalsweep self-test] app reads every CMD:CFG field: ok');
     await run({});
     for (const [name, back, want] of [['new version up', ['v0.15.0', 'SignalSweep'], /^Both on v0\.15\.0/], ['rolled back later', ['v0.14.1', 'SignalSweep'], /went back to v0\.14\.1/]])
         if (!want.test(named(back))) f.push(name + ' says: ' + named(back));
+    global.__updT().dismissFwBar();
+    if (named(['v0.14.1', 'SignalSweep'])) f.push('the result comes back after OK, on every settings reply');
+    await run({ sayNo: 'sig' });
+    if (!named(['v0.14.1', 'SignalSweep'])) f.push('a failure is wiped by its own board reconnecting');
+    if (named(['v0.15.0', 'Other'])) f.push('one board\'s result shows on another board');
+    // Over the phone's cable the restart is an unplug: the app must reopen it.
+    {
+        const { setLink } = global.__lockT(), usb = global.UsbSerial, seen = [];
+        setLink(null, false); C.setConn('USB');
+        global.UsbSerial = { listDevices: async () => { seen.push(1); return { devices: seen.length < 2 ? [] : [{ vendorId: 0x303A, hasPermission: false, deviceId: 7 }] }; },
+            requestPermission: async () => { seen.push('ask'); }, hasPermission: async () => ({ granted: false }) };
+        await run({});
+        C.setConn(null);
+        await new Promise(r => setTimeout(r, 3500));
+        if (!seen.includes('ask')) f.push('after a cable update the app never reopens the cable');
+        if (seen.filter(x => x === 'ask').length > 1) f.push('asks for the cable over and over');
+        if (!/Connect to your board/.test(updText())) f.push('a refused cable leaves it saying: ' + updText());
+        global.UsbSerial = usb; setLink(null, false);
+    }
     if (f.length) { console.log('FAIL: Update board:', f.join('; ')); process.exit(1); }
     console.log('[signalsweep self-test] Update board: ok');
 }

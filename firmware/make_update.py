@@ -9,6 +9,7 @@ Needs only the openssl command. The key is ECDSA P-256.
 import argparse
 import hashlib
 import os
+import re
 import struct
 import subprocess
 import sys
@@ -22,6 +23,17 @@ SIGNED, HEAD = 80, 152
 
 def openssl(*args, **kw):
     return subprocess.run(['openssl', *args], check=True, capture_output=True, **kw).stdout
+
+
+def release_key(header):
+    """The key ota_key.h compiles in, or None unless it is PEM exactly as openssl writes it."""
+    m = re.search(r'^#define OTA_RELEASE_KEY "(.+)"\s*$', header, re.M)
+    pem = m.group(1).replace('\\n', '\n') if m else ''
+    try:
+        same = pem and openssl('pkey', '-pubin', '-pubout', input=pem.encode()).decode().replace('\r', '') == pem
+    except subprocess.CalledProcessError:
+        same = False
+    return pem if same else None
 
 
 def make(chip, fw, key, ver):
@@ -57,9 +69,8 @@ if __name__ == '__main__':
     a = ap.parse_args()
     if a.release:
         with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'src', 'ota_key.h'), encoding='utf-8') as f:
-            trusted = f.read()
-        pub = openssl('pkey', '-in', a.key, '-pubout').decode().split('-----')[2]
-        if ''.join(pub.split()) not in trusted.replace('\\n', ''):
+            trusted = release_key(f.read())
+        if openssl('pkey', '-in', a.key, '-pubout').decode().replace('\r', '') != trusted:
             sys.exit('this key does not match src/ota_key.h: every board would refuse the update')
     with open(a.firmware, 'rb') as f:
         data = make(a.chip, f.read(), a.key, a.ver)
