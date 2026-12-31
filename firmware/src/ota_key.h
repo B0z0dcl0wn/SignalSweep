@@ -3,7 +3,7 @@
 
 // Public half of the key that signs board updates (ECDSA P-256, PEM). The
 // private half is a GitHub secret and one offline copy. Empty = this build takes
-// no release updates. Bench builds also accept SWEEP_DEV_KEY (fw_version.py).
+// no release updates, and CI refuses to publish it (test_distribution.py). Bench builds also accept SWEEP_DEV_KEY (fw_version.py).
 #ifndef OTA_KEY_H
 #define OTA_KEY_H
 #define OTA_RELEASE_KEY ""

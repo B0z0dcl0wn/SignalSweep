@@ -52,8 +52,15 @@ if __name__ == '__main__':
     ap.add_argument('firmware')
     ap.add_argument('key')
     ap.add_argument('out')
+    ap.add_argument('--release', action='store_true', help='refuse a key that shipped boards do not trust')
     ap.add_argument('--ver', default=fw_version(os.path.dirname(os.path.abspath(__file__))))
     a = ap.parse_args()
+    if a.release:
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'src', 'ota_key.h'), encoding='utf-8') as f:
+            trusted = f.read()
+        pub = openssl('pkey', '-in', a.key, '-pubout').decode().split('-----')[2]
+        if ''.join(pub.split()) not in trusted.replace('\\n', ''):
+            sys.exit('this key does not match src/ota_key.h: every board would refuse the update')
     with open(a.firmware, 'rb') as f:
         data = make(a.chip, f.read(), a.key, a.ver)
     with open(a.out, 'wb') as f:

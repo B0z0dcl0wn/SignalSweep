@@ -3414,6 +3414,7 @@
         let fwInfo = null;         // { ver, num } of the bundled files, null when there are none
         let updOn = false;         // from the tap until it ends; nothing else may be sent meanwhile
         let updSay = '';           // progress or result shown in the bar
+        let updRestart = false;    // saved, waiting for the board to come back
         let updGot = 0, updMsg = null, updWake = null, updCancel = false;
         let updWant = null;        // { num, ver, from, name } sent; judged when the board is back
         let updWrite = null;       // selftest's pretend link
@@ -3445,7 +3446,7 @@
         async function sendBoardUpdate() {
             if (updOn) return;
             if (capturing || logSession) { updPaint('Stop the recording or capture first, then update.'); return; }
-            updOn = true; updCancel = false; updGot = 0; updMsg = null; updWant = null;
+            updOn = true; updRestart = updCancel = false; updGot = 0; updMsg = null; updWant = null;
             const from = devFw || 'its old version';
             updPaint('Getting ready...');
             capAcquireWake();
@@ -3482,6 +3483,7 @@
                 }
             } catch (e) { console.error('Board update:', e); why = why || (updMsg && updMsg.why) || 'lost'; }
             updOn = false;
+            updRestart = !!updWant;
             capReleaseWake();
             updPaint(updWant ? 'Saved. Your board is restarting...'
                              : (OTA_WHY[why] || OTA_WHY.stopped) + ' Your board is still on ' + from + '.');
@@ -3491,6 +3493,7 @@
         // Back after the restart: did the new version stay? Kept until another
         // board answers, because a bad version can start and still roll back.
         function judgeUpdate(name) {
+            updRestart = false;
             if (!updWant || name !== updWant.name) return;
             updSay = verNum(devFw) >= updWant.num ? 'Both on ' + updWant.ver + '.'
                 : 'The update didn\'t start properly, so your board went back to ' + devFw + '.';
@@ -3513,7 +3516,7 @@
                  : 'Firmware ' + (devFw || '(no version)') + ' is older than this app (' + APP_VERSION + ').');
             document.getElementById('fw-bar-web').hidden = updOn || !!updSay || !old;
             const go = document.getElementById('fw-bar-go');
-            go.hidden = updOn || st !== 'offer';
+            go.hidden = updOn || updRestart || st !== 'offer';
             go.textContent = updSay ? 'Try again' : 'Update board';
             const no = document.getElementById('fw-bar-no');
             no.textContent = updOn ? 'Cancel' : updSay ? 'OK' : 'Not now';

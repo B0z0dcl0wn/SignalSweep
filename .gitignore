@@ -45,6 +45,7 @@ SignalSweep_OLD/
 
 # Signing material — never commit
 firmware/keys/
+dist-fw/
 *.pem
 *.ssu
 *.keystore

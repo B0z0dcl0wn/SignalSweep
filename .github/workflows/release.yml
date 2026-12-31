@@ -112,6 +112,30 @@ jobs:
           pio run -e c5 -d firmware
           bash site/assemble.sh c5
 
+      # The APK carries both boards' firmware, signed, so the app can update a
+      # board. Signed here, before anything can touch the tree: the version is
+      # read from git and must match the one inside the firmware. No key
+      # stops our own release; on a fork it means an app without board updates, never an unsigned file.
+      - name: Sign board updates
+        env:
+          OTA_KEY_PEM: ${{ secrets.OTA_KEY_PEM }}
+        run: |
+          set -euo pipefail
+          if [ -z "${OTA_KEY_PEM:-}" ]; then
+            if [ "$GITHUB_REPOSITORY" = "B0z0dcl0wn/SignalSweep" ]; then
+              echo "::error::OTA_KEY_PEM secret is missing. No release without it: the app could not update boards."
+              exit 1
+            fi
+            echo "::warning::OTA_KEY_PEM not set - the app will not carry board updates."
+            exit 0
+          fi
+          K="$(mktemp -d)/ota.pem"
+          trap 'shred -u "$K" 2>/dev/null || rm -f "$K"' EXIT
+          printf '%s\n' "$OTA_KEY_PEM" | tr -d '\r' > "$K"
+          mkdir -p dist-fw
+          python firmware/make_update.py s3 _site/firmware/signalsweep.bin "$K" dist-fw/s3.ssu --release
+          python firmware/make_update.py c5 _site/firmware/c5-signalsweep.bin "$K" dist-fw/c5.ssu --release
+
       - name: Build app
         working-directory: app
         run: |
@@ -177,6 +201,7 @@ jobs:
           if ! OUT=$( cd app && npx cap sync android 2>&1 ); then
             fail "cap sync failed:%0A$OUT"
           fi
+          if [ -d dist-fw ]; then node app/tools/bundle-fw.mjs dist-fw/s3.ssu dist-fw/c5.ssu; fi
 
           chmod +x app/android/gradlew
           if ! OUT=$( cd app/android && ./gradlew --no-daemon assembleRelease 2>&1 ); then

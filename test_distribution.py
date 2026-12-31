@@ -6,6 +6,7 @@ reflashed, and nothing else would notice before a user does.
 
   python test_distribution.py
 """
+import os
 import csv
 import json
 import re
@@ -44,7 +45,26 @@ def test_coredump_partition():
         assert fw.stat().st_size <= 0x2F0000, f"{fw} does not fit a slot"
 
 
+def test_board_updates():
+    """The app carries signed firmware. Never an unsigned file, never the bench
+    key, never a private key in the tree."""
+    key = (ROOT / "firmware/src/ota_key.h").read_text(encoding="utf-8")
+    assert "PRIVATE" not in key and key.count("BEGIN PUBLIC KEY") <= 1, "ota_key.h holds one PUBLIC key"
+    if "BEGIN PUBLIC KEY" not in key:
+        # Boards flashed without it would refuse every later update from the app.
+        msg = "NO RELEASE KEY: make the update signing key before any release (firmware/src/ota_key.h)"
+        assert not os.environ.get("GITHUB_ACTIONS"), msg
+        print("*" * len(msg), msg, "*" * len(msg), sep="\n")
+    wf = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
+    order = [wf.index(s) for s in ("assemble.sh s3", "assemble.sh c5", "make_update.py s3", "make_update.py c5",
+                                   "npx cap sync android", "bundle-fw.mjs", "gradlew --no-daemon assembleRelease")]
+    assert order == sorted(order), f"release.yml signs or bundles out of order: {order}"
+    assert wf.count("--release") == 2, "CI must check the key against ota_key.h"
+    assert "firmware/keys/" in (ROOT / ".gitignore").read_text(encoding="utf-8")
+
+
 def main():
+    test_board_updates()
     builds = {b["chipFamily"]: b for b in MANIFEST["builds"]}
     assert set(install.BOARDS) == {"s3", "c5"}, sorted(install.BOARDS)
     for board, fam in CHIP_FAMILY.items():
