@@ -136,6 +136,15 @@ jobs:
           python firmware/make_update.py s3 _site/firmware/signalsweep.bin "$K" dist-fw/s3.ssu --release
           python firmware/make_update.py c5 _site/firmware/c5-signalsweep.bin "$K" dist-fw/c5.ssu --release
 
+      # Lets a branch run be tried on a board before a release. The app carries the same files.
+      - name: Upload signed board updates
+        uses: actions/upload-artifact@v7
+        with:
+          name: board-updates
+          path: dist-fw
+          if-no-files-found: ignore
+          retention-days: 7
+
       - name: Build app
         working-directory: app
         run: |
