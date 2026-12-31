@@ -1959,6 +1959,50 @@ console.log('[signalsweep self-test] site survey live capture: ok');
     console.log('[signalsweep self-test] pocket link: ok');
 }
 
+// Phone alerts: the board marks each device it sounded for ("al"), the phone
+// passes that on. Same decision as the buzzer, never a second opinion.
+{
+    const af = [], T = global.__lockT(), rd = f => { try { return readFileSync(new URL(f, import.meta.url), 'utf8'); } catch (e) { return ''; } };
+    if (!T.checkPhoneAlerts) af.push('checkPhoneAlerts missing');
+    else {
+        const keep = [global.Capacitor, global.KeepAlive, Date.now], got = [];
+        const real = Date.now, at = ms => { Date.now = () => real() + ms; };
+        global.Capacitor = { isNativePlatform: () => true };
+        global.KeepAlive = { alert: async o => { got.push(o); }, start: async () => {}, stop: async () => {}, clearAlerts: async () => {} };
+        const hear = (...rows) => { got.length = 0; T.ingestTargets(rows.map(r => ({ rssi: -60, confidence: 90, al: 1, ...r }))); T.checkPhoneAlerts(); return got.map(o => o.type + ': ' + o.title + ' / ' + o.text).join(' | '); };
+        const is = (name, a, b) => { if (a !== b) af.push(`${name}: "${a}", not "${b}"`); };
+        T.clearLiveState(); T.setBeepUi(63); T.setPhoneAlerts(false); T.setOffScreen(true);
+        const cam = { mac: 'AL:01', type: 'ALPR', name: 'Flock camera' };
+        is('turned off', hear(cam), '');
+        T.setPhoneAlerts(true); T.clearLiveState();
+        is('camera', hear(cam), 'alpr: Camera nearby / Flock camera, close');
+        is('still there', hear(cam), '');
+        at(100000); hear(cam); at(200000); is('never left', hear(cam), '');
+        at(330000); is('back after 2 min', hear(cam), 'alpr: Camera nearby / Flock camera, close');
+        is('not marked by the board', hear({ mac: 'AL:02', type: 'Drone', al: undefined }), '');
+        is('two at once, one buzz', hear({ mac: 'AL:03', type: 'Tracker', name: 'Tile', rssi: -80 }, { mac: 'AL:04', type: 'Tracker', name: 'AirTag', rssi: -50 }), 'tracker: 2 trackers nearby / AirTag, very close');
+        is('follower', hear({ mac: 'AL:05', type: 'Following you', name: 'AirTag' }), 'follow: A tracker is following you / AirTag, close');
+        is('address never shown', hear({ mac: 'AL:06', type: 'Drone' }), 'drone: Drone nearby / Close');
+        T.setBeepUi(63 & ~2); is('muted type', hear({ mac: 'AL:07', type: 'Body Cam', name: 'Axon' }), ''); T.setBeepUi(63);
+        T.setOffScreen(false); is('on screen', hear({ mac: 'AL:08', type: 'Body Cam', name: 'Axon' }), '');
+        T.setOffScreen(true); is('seen on screen, then pocketed', hear({ mac: 'AL:08', type: 'Body Cam', name: 'Axon' }), '');
+        hear({ mac: 'AL:09', type: 'Body Cam', name: 'Axon' });
+        if (!got[0] || !/^#[0-9a-f]{6}$/i.test(got[0].color) && !/^var\(--ss-cat-bodycam\)$/.test(got[0].color)) af.push('no brand color: ' + JSON.stringify(got[0]));
+        T.setPhoneAlerts(false); T.setOffScreen(false); T.setBeepUi(null); T.clearLiveState();
+        [global.Capacitor, global.KeepAlive, Date.now] = keep;
+    }
+    const fw = rd('../firmware/src/mode_watchers_watch.cpp'), java = rd('./android/app/src/main/java/com/signalsweep/app/KeepAlive.java'), html = rd('./index.html');
+    if (!/if \(t\.alerted\) obj\["al"\] = 1;/.test(fw)) af.push('the board does not mark what it alerted for');
+    if (!/doc\["al"\] = true;/.test(rd('../firmware/src/ble_serial.cpp'))) af.push('CMD:CFG must say the board marks alerts');
+    for (const t of ['alpr', 'bodycam', 'drone', 'tracker', 'generic', 'follow']) if (!java.includes('"' + t + '"')) af.push('no Android channel for ' + t);
+    if (!/VISIBILITY_PRIVATE/.test(java) || !/setTimeoutAfter\(600000\)/.test(java)) af.push('alert notification: lock screen setting or 10 minute limit');
+    if (!/setLargeIcon\(badge\(/.test(java)) af.push('Android 16 shows the app icon, so the type needs its colored picture');
+    if (!/postDelayed\(lost, 60000\)/.test(java) || !/removeCallbacks\(lost\)[\s\S]*removeCallbacks\(lost\)/.test(java)) af.push('lost-board notice must be timed in the service and cancelled on return and on stop');
+    if (!/id="phone-alerts-row"[^>]*hidden/.test(html) || !/id="btn-phone-alerts"/.test(html)) af.push('Settings > Alerts has no Phone alerts row');
+    if (af.length) { console.log('FAIL: phone alerts:', af); process.exit(1); }
+    console.log('[signalsweep self-test] phone alerts: ok');
+}
+
 // PIN-locked board: what the app does when the board says {"locked":true}.
 {
     const lk = [], body = re => (appSrc.match(re) || [''])[0];

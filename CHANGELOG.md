@@ -4,6 +4,25 @@ All notable changes to SignalSweep are recorded here.
 
 ## [Unreleased]
 
+### Added -- Phone alerts (Android)
+
+- **Why:** a muted, lights-off board in a bag should still reach you. Settings >
+  Alerts > Phone alerts, off by default and saved on the phone, turns the board's
+  alerts into notifications: "Camera nearby", the name, and how close.
+- **The board decides, the phone passes it on.** A row the board alerted for carries
+  `"al":1` (the buzzer's own once-per-appearance flag, set while muted too), and
+  `CMD:CFG` says `"al":true`. An older board gets "Update your SignalSweep". The mark
+  repeats while the device is listed, so a lost update loses no alert.
+- One notification and one Android channel per type, so sound, vibration and light
+  are the phone's own settings. Android 16 shows the app's icon where the tinted small
+  icon used to be, so the type's icon on its color is the large picture.
+- Only while the app is off screen. A device stays quiet until unheard for 2 minutes;
+  alerts clear after 10, or when the app opens. Never an address or a location.
+- "Lost your SignalSweep" after 60 s out of touch, timed in the Android service
+  because app timers stop while the phone sleeps. Gone on return; never after Disconnect.
+- Bench (C5 + OnePlus 7T, on the cable, screen off): board alert to phone 0.2 s, lost
+  notice at 60.2 s, 59 of 59 updates received with a marked row in each.
+
 ### Fixed -- S3: receive-only advertised again after dropping the phone
 
 - Turning receive-only on from a phone over Bluetooth dropped the phone, then the

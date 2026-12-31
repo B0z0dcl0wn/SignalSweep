@@ -1321,6 +1321,16 @@
                     <p class="set-note alert-note">After an alert, a short chirp and glow every 15&nbsp;s while that kind of device is still in range. When the chirps stop, you have left it behind. Muted categories stay silent.</p>
                 </div>
 
+                <!-- Android app only. Kept on the phone, unlike everything else here. -->
+                <div id="phone-alerts-row" hidden>
+                    <div class="set-row">
+                        <span>Phone alerts</span>
+                        <button class="set-toggle" id="btn-phone-alerts" onclick="togglePhoneAlerts()">Off</button>
+                    </div>
+                    <p class="set-note alert-note">Your phone notifies you when the board alerts, even with its sound and lights off. It follows the list below, and your phone&rsquo;s sound or vibrate setting. Saved on this phone.</p>
+                    <p class="set-note" id="phone-alerts-old" style="color:var(--accent-amber)" hidden>Update your SignalSweep to use phone alerts.</p>
+                </div>
+
                 <div class="alert-sec">Alert for</div>
                 <p class="set-note" id="alerts-dead" style="color:var(--accent-amber);margin-bottom:8px;" hidden>Sound and lights are both off, so nothing will alert.</p>
                 <div class="snd-list">

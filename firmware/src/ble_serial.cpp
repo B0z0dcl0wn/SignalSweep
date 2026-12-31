@@ -281,6 +281,7 @@ String getBleConfigJson() {
     doc["scan_restarts"] = getBleScanRestarts();   // BLE scan self-restarts this boot
     doc["wifi_scan"] = wifiScanOn;
     doc["alerts"] = getAlertCount();
+    doc["al"] = true;   // rows in the push say which devices alerted
     // Alert log (alert_log.h). log_boot/log_secs are the board's current
     // ordering key: the app stores them as a "from here" bookmark when you
     // start a session, and passes them back to CMD:LOG:READ. log_n is what is
