@@ -24,6 +24,8 @@ All notable changes to SignalSweep are recorded here.
   notice at 60.2 s, 59 of 59 updates received with a marked row in each. Unplugged and
   asleep (Android deep idle): both board alerts arrived in about a second, and the lost
   notice came at 60 s and cleared on return.
+- Same again with an S3 as the alerting board and a Pixel 7 Pro (Android 17) unplugged
+  and asleep: both alerts within about a second, lost notice at 60 s, cleared on return.
 - Known: the phone keeps its own 2-minute clock, so a device back after almost exactly
   2 minutes can alert on the phone while the board still counts it as the same visit.
 
