@@ -55,6 +55,9 @@ One app, two ways to run it:
 - **On Android.** The same app as an APK, over Bluetooth or a USB cable. Grab
   it from [Releases](https://github.com/B0z0dcl0wn/SignalSweep/releases/latest)
   or let `install.py` put it on the phone.
+  To update the app, tap **Check for updates** in Settings.
+  It updates the board too: tap **Update board** and stay close. That needs a steady
+  connection. If it drops, the board keeps its old version and you try again.
 
 And you don't need either one: the board beeps on its own.
 
@@ -149,7 +152,7 @@ Mute any category you don't care about. It's still detected and listed, just qui
 | **Storage** | microSD for session logs and packet captures, plus an alert log on the board itself |
 | **Power** | USB-C: a phone, a car port or any battery bank |
 | **App** | Android (APK), or Chrome / Edge on a desktop |
-| **Firmware** | Open source, GPL-3.0. Flashed and updated from a browser tab |
+| **Firmware** | Open source, GPL-3.0. Flashed from a browser tab, updated from there or from the Android app |
 
 ## What it won't do
 

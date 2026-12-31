@@ -157,6 +157,153 @@ if (cfgKeys.length < 5 || cfgUnread.length) {
 }
 console.log('[signalsweep self-test] app reads every CMD:CFG field: ok');
 
+// Board updates: signed, behind the PIN gate, and saved only from loop().
+{
+    const rd = f => readFileSync(new URL('../firmware/src/' + f, import.meta.url), 'utf8').replace(/\r/g, '');
+    const ota = rd('ota_update.cpp'), ble = rd('ble_serial.cpp'), main = rd('main.cpp'), f = [];
+    if (!/if \(linkTrusted && otaOnBle\(\)\) \{ otaFeed\(/.test(ble)) f.push('onWrite feeds the updater without checking linkTrusted');
+    const tick = ota.slice(ota.indexOf('void otaTick()'));
+    for (const c of ['esp_ota_write(', 'esp_ota_begin(', 'esp_ota_set_boot_partition('])
+        if (ota.split(c).length !== 2 || !tick.includes(c)) f.push(c + ') must appear once, in or below otaTick()');
+    if (!(tick.indexOf('sigOk(') > 0 && tick.indexOf('sigOk(') < tick.indexOf('esp_ota_begin('))) f.push('the spare slot is erased before the signature is checked');
+    if (!(tick.indexOf('memcmp(') > 0 && tick.indexOf('memcmp(') < tick.indexOf('esp_ota_set_boot_partition('))) f.push('boots a file whose hash was not checked');
+    if (!/if \(otaOnCable\(\)\) return;[\s\S]*while \(Serial\.available\(\)\)/.test(main)) f.push('loop() reads update bytes as commands');
+    if (!/otaLastMs > OTA_REPEAT_MS/.test(tick)) f.push('a lost confirmation deadlocks a cable update');
+    if (!/bool verifyRollbackLater\(\) \{ return true; \}/.test(ota)) f.push('new versions are accepted without a trial');
+    if (!/ESP_OTA_IMG_PENDING_VERIFY[\s\S]*esp_timer_start_once/.test(ota)) f.push('a hung new version never rolls back (S3 has no loop watchdog)');
+    // Any byte used to restart the clock, so a reopened app's CMD:HOST kept a cut-off board deaf.
+    if (!/millis\(\) - otaBlockMs > OTA_QUIET_MS/.test(tick) || /otaBlockMs/.test(ota.slice(ota.indexOf('void otaFeed('), ota.indexOf('void otaRequest(')) + ota.slice(ota.indexOf('static size_t otaRead('), ota.indexOf('void otaTick()')))) f.push('stray bytes keep a stopped update alive');
+    if (f.length) { console.log('FAIL: board update:', f.join('; ')); process.exit(1); }
+    console.log('[signalsweep self-test] board updates are signed, gated and on trial: ok');
+}
+
+// Update board: the app's half, against a pretend board that keeps the rules.
+{
+    const { verNum, boardUpdateState, sendBoardUpdate, onOta, setUpd, updText, OTA_WHY } = global.__updT(), C = global.__capT(), f = [];
+    for (const [label, want] of [['v0.14.1', 1401000], ['v0.14.1 alpha 31-g92b75e3', 1401031], ['v0.14.1 alpha 31-g92b75e3-dirty', 1401031],
+        ['v0.14.1 alpha dirty', 1401000], ['v0.15.0', 1500000], ['v1.2.3', 10203000], ['alpha abc', 0], ['', 0], ['v0.14.1 alpha 1200-gabc', 1401999]])
+        if (verNum(label) !== want) f.push(`verNum(${label}) = ${verNum(label)}, fw_version.py says ${want}`);
+    const info = { ver: 'v0.15.0', num: 1500000 };
+    for (const [fw, ota, i, want] of [['v0.14.1', true, info, 'offer'], ['v0.14.1', false, info, 'website'], ['', false, info, 'website'], ['v0.15.0', true, info, 'none'],
+        ['v0.16.0', true, info, 'none'], ['v0.14.1', true, null, 'none'], [null, false, info, 'none']])
+        if (boardUpdateState(fw, ota, i) !== want) f.push(`board ${fw} ota=${ota} bundled=${!!i}: ${boardUpdateState(fw, ota, i)}, not ${want}`);
+    const why = [...new Set([...readFileSync(new URL('../firmware/src/ota_update.cpp', import.meta.url), 'utf8').matchAll(/(?:why = |otaFail\(|: )"(\w+)"/g)].map(m => m[1]))];
+    for (const w of [...why, 'bad', 'chip', 'old', 'size', 'sig', 'lost']) if (!OTA_WHY[w]) f.push('no wording for "' + w + '"');
+
+    const file = new Uint8Array(152 + 50000).map((_, i) => (i * 7 + (i >> 8)) & 255);
+    const run = async ({ dropAt = 0, cancelAt = 0, sayNo = '', sumBad = false, twice = false, busy = false } = {}) => {
+        let got = 0, sent = 0, most = 0, starts = 0, others = 0, over = false; const body = [];
+        const say = m => setTimeout(() => onOta(m), 0);
+        const send = C.setSend(o => { if (o.ota) { starts++; say(sayNo ? { ota: 'no', why: sayNo } : { ota: 'ready' }); } else others++; });
+        const realFetch = global.fetch;
+        global.fetch = async () => ({ ok: true, arrayBuffer: async () => file.buffer.slice(0) });
+        setUpd({ chip: 'c5', info, fw: 'v0.14.1', busy, write: async part => {
+            if (over) return;
+            sent += part.length; body.push(...part); most = Math.max(most, sent - got);
+            if (cancelAt && sent >= cancelAt) { cancelAt = 0; over = true; global.__updT().cancelBoardUpdate(); say({ ota: 'fail', why: 'stopped' }); return; }
+            if (dropAt && sent >= dropAt) { over = true; setTimeout(() => onOta({ ota: 'fail', why: 'lost' }), 0); return; }
+            const upTo = sent === 50000 ? sent : Math.floor(sent / 4096) * 4096;
+            if (upTo > got) setTimeout(() => onOta({ ota: 'got', n: got }), 1);   // the board repeats itself
+            if (upTo > got) setTimeout(() => { got = upTo; onOta({ ota: 'got', n: got }); if (got === 50000) onOta(sumBad ? { ota: 'fail', why: 'sum' } : { ota: 'done' }); }, 8);
+        } });
+        const runs = [sendBoardUpdate()]; if (twice) runs.push(sendBoardUpdate());
+        if (!busy && await global.sendCommandNowT({ raw: 'CMD:HOST' }) !== false) others++;
+        await Promise.all(runs);
+        global.fetch = realFetch; C.setSend(send);
+        return { starts, most, others, same: body.length === 50000 && body.every((b, i) => b === file[152 + i]), text: updText() };
+    };
+    let r = await run({ twice: true });
+    if (r.starts !== 1) f.push('two taps started ' + r.starts + ' updates');
+    if (!r.same) f.push('the file did not arrive intact');
+    if (r.most > 8192) f.push('left ' + r.most + ' bytes unconfirmed, the board holds 8192');
+    if (r.others) f.push('sent ' + r.others + ' other messages into the file');
+    if (!/restarting/i.test(r.text)) f.push('after done it says: ' + r.text);
+    for (const [name, o, want] of [['lost', { dropAt: 20000 }, /still on v0\.14\.1/], ['cancel', { cancelAt: 20000 }, /still on v0\.14\.1/], ['refused', { sayNo: 'sig' }, /not signed/i],
+        ['damaged', { sumBad: true }, /still on v0\.14\.1/], ['capture running', { busy: true }, /recording|capture/i]]) {
+        r = await run(o);
+        if (!want.test(r.text)) f.push(name + ' says: ' + r.text);
+        if (o.busy && r.starts) f.push('started during a capture');
+    }
+    // It can start, look fine, and still roll back: judged each time it returns.
+    setUpd({ chip: 'c5', info, fw: 'v0.14.1' });
+    const { judge } = global.__updT(), named = devName => judge(devName[0], devName[1]);
+    await run({});
+    for (const [name, back, want] of [['new version up', ['v0.15.0', 'SignalSweep'], /^Both on v0\.15\.0/], ['rolled back later', ['v0.14.1', 'SignalSweep'], /went back to v0\.14\.1/]])
+        if (!want.test(named(back))) f.push(name + ' says: ' + named(back));
+    global.__updT().dismissFwBar();
+    if (named(['v0.14.1', 'SignalSweep'])) f.push('the result comes back after OK, on every settings reply');
+    await run({ sayNo: 'sig' });
+    if (!named(['v0.14.1', 'SignalSweep'])) f.push('a failure is wiped by its own board reconnecting');
+    if (named(['v0.15.0', 'Other'])) f.push('one board\'s result shows on another board');
+    // Over the phone's cable the restart is an unplug: the app must reopen it.
+    {
+        const { setLink } = global.__lockT(), usb = global.UsbSerial, seen = [];
+        setLink(null, false); C.setConn('USB');
+        global.UsbSerial = { listDevices: async () => { seen.push(1); return { devices: seen.length < 2 ? [] : [{ vendorId: 0x303A, hasPermission: false, deviceId: 7 }] }; },
+            requestPermission: async () => { seen.push('ask'); }, hasPermission: async () => ({ granted: false }) };
+        await run({});
+        C.setConn(null);
+        await new Promise(r => setTimeout(r, 3500));
+        if (!seen.includes('ask')) f.push('after a cable update the app never reopens the cable');
+        if (seen.filter(x => x === 'ask').length > 1) f.push('asks for the cable over and over');
+        if (!/Connect to your board/.test(updText())) f.push('a refused cable leaves it saying: ' + updText());
+        global.UsbSerial = usb; setLink(null, false);
+    }
+    // Android's USB library holds 4096 unsent bytes unless told otherwise and
+    // THROWS on more: a real cable update died at 82 KB (OnePlus, 2026-12-31).
+    {
+        const { setLink, reopenUsbQuietly } = global.__lockT(), usb = global.UsbSerial, realFetch = global.fetch;
+        let room = 4096, queued = 0, got = 0, sent = 0, pokes = true;
+        setLink(null, false);
+        global.UsbSerial = { listDevices: async () => ({ devices: [{ vendorId: 0x303A, hasPermission: true, deviceId: 7 }] }),
+            open: async () => ({ portId: 'p' }), setParameters: async () => {}, addListener: async () => ({ remove: async () => {} }),
+            stopReading: async () => {}, close: async () => {}, startReading: async o => { room = o.writeBufferSize || 4096; pokes = !o.readTimeout; },
+            write: async ({ data }) => {
+                const n = Buffer.from(data, 'base64').length;
+                if (queued + n > room) throw new Error('IO_ERROR');
+                queued += n;
+                setTimeout(() => {
+                    queued -= n; if (n < 128) return;   // CMD:HOST, sent before the update
+                    sent += n;
+                    const upTo = sent === 50000 ? sent : Math.floor(sent / 4096) * 4096;
+                    if (upTo > got) { got = upTo; onOta({ ota: 'got', n: got }); }
+                    if (got === 50000) onOta({ ota: 'done' });
+                }, 8);
+            } };
+        const realGet = global.document.getElementById;
+        global.document.getElementById = id => id === 'connModal' ? { classList: { remove() {} } } : null;
+        await reopenUsbQuietly();
+        global.document.getElementById = realGet;
+        const send = C.setSend(o => { if (o.ota) setTimeout(() => onOta({ ota: 'ready' }), 0); });
+        global.fetch = async () => ({ ok: true, arrayBuffer: async () => file.buffer.slice(0) });
+        setUpd({ chip: 'c5', info, fw: 'v0.14.1', write: null });
+        await sendBoardUpdate();
+        if (sent !== 50000 || !/restarting/i.test(updText())) f.push('the phone\'s USB queue overflows at ' + sent + ' bytes: ' + updText());
+        // The chip keeps its USB link through a restart, so nothing ever drops:
+        // the app has to ask, and not believe the version from before the restart.
+        let asked = 0; global.__lockT().gotCfg(); C.setSend(o => { if (o.raw === 'CMD:CFG') asked++; });
+        await new Promise(r => setTimeout(r, 1500));
+        if (!asked) f.push('the cable stays up through the restart and the app never asks for the new version');
+        global.__updT().cfg({ ble_name: 'SignalSweep', fw: 'v0.14.1', ota: true, chip: 'c5', uptime: 300 });
+        if (!/restarting/i.test(updText())) f.push('believes the version from before the restart: ' + updText());
+        global.__updT().cfg({ ble_name: 'SignalSweep', fw: 'v0.15.0', ota: true, chip: 'c5', uptime: 1 });
+        // On trial for 30 s: unplugged in that time, the board goes back (user, 2026-12-31).
+        if (!/Keep it powered/.test(updText())) f.push('says it is done while the board can still go back: ' + updText());
+        asked = 0; global.__updT().cfg({ ble_name: 'SignalSweep', fw: 'v0.15.0', ota: true, chip: 'c5', uptime: 31 });
+        await new Promise(r => setTimeout(r, 1300));
+        if (!asked) f.push('never looks again when the trial is over');
+        global.__updT().cfg({ ble_name: 'SignalSweep', fw: 'v0.15.0', ota: true, chip: 'c5', uptime: 32 });
+        if (!/^Both on v0\.15\.0/.test(updText())) f.push('after the trial it says: ' + updText());
+        // With no read time limit the library sends GET_STATUS on every empty packet,
+        // and the ESP32 writes that request's checksum over the data coming in.
+        if (pokes) f.push('the cable is read with no time limit: bytes 8-9 of a packet get overwritten on the board');
+        setUpd({ chip: 'c5', info, fw: 'v0.14.1' }); global.__updT().dismissFwBar();
+        global.fetch = realFetch; C.setSend(send); setLink(null, false); global.UsbSerial = usb;
+    }
+    if (f.length) { console.log('FAIL: Update board:', f.join('; ')); process.exit(1); }
+    console.log('[signalsweep self-test] Update board: ok');
+}
+
 // PIN pairing: one flag, linkTrusted, stands between a stranger and the board.
 // Every way in and out over BLE has to test it, and nothing but a finished PIN
 // pairing (or having no PIN) may set it.
@@ -226,14 +373,16 @@ console.log('[signalsweep self-test] app reads every CMD:CFG field: ok');
 // sides must build the string by the same rule from the same tree.
 {
     const { appVersion } = await import('./vite.config.js');
-    let py = spawnSync('python', ['firmware/fw_version.py'], { encoding: 'utf8' });
-    if (py.error) py = spawnSync('python3', ['firmware/fw_version.py'], { encoding: 'utf8' });
+    let pyBin = 'python', py = spawnSync(pyBin, ['firmware/fw_version.py'], { encoding: 'utf8' });
+    if (py.error) py = spawnSync(pyBin = 'python3', ['firmware/fw_version.py'], { encoding: 'utf8' });
     const fw = (py.stdout || '').trim(), app = appVersion();
     if (py.status !== 0 || fw !== app) {
         console.log('FAIL: firmware/fw_version.py says', JSON.stringify(fw), 'but vite.config.js says', JSON.stringify(app), py.stderr || '');
         process.exit(1);
     }
     const ini = readFileSync(new URL('../firmware/platformio.ini', import.meta.url), 'utf8');
+    const num = spawnSync(pyBin, ['firmware/fw_version.py', '--test'], { encoding: 'utf8' });
+    if (num.status !== 0) { console.log('FAIL: fw_version.py --test', num.stderr); process.exit(1); }
     if ((ini.match(/^extra_scripts = pre:fw_version\.py/gm) || []).length < 2) {
         console.log('FAIL: platformio.ini must run fw_version.py in [common] AND [env:c5] (c5 does not extend common)');
         process.exit(1);
@@ -245,11 +394,11 @@ console.log('[signalsweep self-test] app reads every CMD:CFG field: ok');
     const calls = appSrc.match(/checkForUpdate\b/g) || [];
     // The other fetch is loadVendors() reading the bundled oui.txt/bt-company.txt.
     const local = [...appSrc.matchAll(/\btext\('([^']*)'\)/g)].map(m => m[1]);
-    if (fetches.length !== 2 || !/fetch\(u\)/.test(appSrc) || local.join() !== 'oui.txt,bt-company.txt' ||
-        !/fetch\(RELEASES_API,/.test(body) || calls.length !== 1 ||
+    if (fetches.length !== 4 || !/fetch\(u\)/.test(appSrc) || !/fetch\('fw\/info\.json'\)/.test(appSrc) || !/fetch\('fw\/' \+ boardChip \+ '\.ssu'\)/.test(appSrc) || local.join() !== 'oui.txt,bt-company.txt' ||
+        !/fetch\(RELEASES_API,/.test(body) || calls.length !== 2 || !/__appUpdT = \(\) => \(\{ checkForUpdate,/.test(appSrc) ||
         !/RELEASES_API = 'https:\/\/api\.github\.com\/repos\/B0z0dcl0wn\/SignalSweep\/releases\/latest';/.test(appSrc)) {
-        console.log('FAIL: app.js fetches only the bundled vendor lists and fetch(RELEASES_API) inside checkForUpdate(), ' +
-                    'called from nowhere in app.js (only the Settings button)');
+        console.log('FAIL: app.js fetches only the bundled vendor lists, the bundled fw/ files and fetch(RELEASES_API) inside checkForUpdate(), ' +
+                    'called from nowhere in app.js but the selftest hook (only the Settings button)');
         process.exit(1);
     }
     // ...and nothing outside app.js calls it either (it lands on window).
@@ -262,6 +411,54 @@ console.log('[signalsweep self-test] app reads every CMD:CFG field: ok');
     }
 }
 console.log('[signalsweep self-test] app/firmware version format + update-check opsec: ok');
+
+// The update popup: what's new, Update or Skip, download inside the app.
+{
+    const f = [], els = {}, realGet = global.document.getElementById, realNew = global.document.createElement, realFetch = global.fetch, U = global.Updater;
+    const el = () => { const c = new Set(); return { textContent: '', hidden: false, kids: [], replaceChildren(...k) { this.kids = k; },
+        classList: { add: x => c.add(x), remove: x => c.delete(x), contains: x => c.has(x) } }; };
+    global.document.getElementById = id => (els[id] = els[id] || el());
+    global.document.createElement = () => el();
+    const { checkForUpdate, startAppUpdate, setApp, busyWith } = global.__appUpdT();
+    const DL = 'https://github.com/B0z0dcl0wn/SignalSweep/releases/download/v0.15.0/';
+    let rel = { tag_name: 'v0.15.0', body: '# v0.15.0\n\n- **One** tap\r\n- <img src=x onerror=1>\nprose\n\n**Full Changelog**: x', assets: [{ browser_download_url: DL + 'a.bin' }, { browser_download_url: DL + 'S.apk' }] };
+    global.fetch = async () => ({ ok: true, json: async () => rel });
+    const open = () => els['update-modal'].classList.contains('active'), lines = () => els['update-notes'].kids.map(k => k.textContent);
+    let log = [], say = null, fail = false, during = () => {};
+    global.Updater = { addListener: async (n, cb) => { say = cb; return { remove: async () => log.push('unlisten') }; },
+        download: async o => { log.push(o.url); say({ pct: 40 }); during(); say({ pct: 41 }); if (fail || log.includes('cancel')) throw new Error('stopped'); },
+        cancel: async () => { log.push('cancel'); }, install: async () => { log.push('install'); } };
+    setApp('v0.15.0'); await checkForUpdate();
+    if (els['update-modal'] && open()) f.push('pops up when there is nothing newer');
+    setApp('v0.14.1'); await checkForUpdate();
+    if (!open()) f.push('no popup for a newer version');
+    else {
+        if (!/v0\.15\.0/.test(els['update-title'].textContent)) f.push('the popup does not name the version');
+        if (lines().join('|') !== 'One tap|<img src=x onerror=1>') f.push('what\'s new shows: ' + lines().join('|'));
+        if (log.length) f.push('downloads before Update is tapped');
+        busyWith(true); await startAppUpdate();
+        if (log.length || !/recording or capture/i.test(els['update-msg'].textContent)) f.push('installing would kill a running recording');
+        busyWith(false);
+        during = () => { if (!/40%/.test(els['update-msg'].textContent) || !els['update-go'].hidden) f.push('no progress shown, or Update can be tapped twice'); };
+        await startAppUpdate();
+        if (log.join() !== DL + 'S.apk,install,unlisten') f.push('Update did: ' + log.join());
+        log = []; during = () => {}; await startAppUpdate();
+        if (log.join() !== 'install') f.push('a dismissed Install box means downloading again: ' + log.join());
+        await checkForUpdate(); log = []; fail = true; await startAppUpdate();
+        if (log.includes('install') || !/try again/i.test(els['update-msg'].textContent) || els['update-go'].hidden) f.push('a failed download: ' + log.join() + ' ' + els['update-msg'].textContent);
+        fail = false; log = []; during = () => els['update-modal'].classList.remove('active'); await startAppUpdate();
+        if (!log.includes('cancel') || log.includes('install')) f.push('closing the popup does not stop the download: ' + log.join());
+        rel = { tag_name: 'v0.16.0', body: '**Full Changelog**: x', assets: [] }; await checkForUpdate();
+        if (lines().length !== 1 || !lines()[0]) f.push('a release without notes shows an empty list');
+    }
+    global.fetch = realFetch; global.Updater = U; global.document.getElementById = realGet; global.document.createElement = realNew;
+    const java = readFileSync(new URL('./android/app/src/main/java/com/signalsweep/app/Updater.java', import.meta.url), 'utf8');
+    if ((java.match(/openConnection/g) || []).length !== 1 || !/FROM = "https:\/\/github\.com\/B0z0dcl0wn\/SignalSweep\/releases\/download\/"/.test(java) || !/startsWith\(FROM\)/.test(java)) f.push('Updater.java may fetch only this repo\'s releases');
+    if (!/"User-Agent", "SignalSweep"/.test(java)) f.push('the download tells GitHub the phone model');
+    if ((appSrc.match(/Updater\.download/g) || []).length !== 1 || (appSrc.match(/\bstartAppUpdate\b/g) || []).length !== 2) f.push('only the Update button may start the download');
+    if (f.length) { console.log('FAIL: app update popup:', f.join('; ')); process.exit(1); }
+    console.log('[signalsweep self-test] app update popup: ok');
+}
 
 // `crash` is built with crashReportToJson(doc["crash"].to<JsonObject>()), not
 // a plain `doc["crash"] =`, so the generic CMD:CFG-unread scan above never
@@ -1289,6 +1486,8 @@ for (const want of ['"3081"', '"3082"', '"3083"', '"flipper"', '"Pineapple_"', '
         regFail.push('firmware/test/run.sh no longer runs capture_summary_test');
     if (!/battery_test/.test(readFileSync(new URL('../firmware/test/run.sh', import.meta.url), 'utf8')))
         regFail.push('firmware/test/run.sh no longer runs battery_test');
+    if (!/ota_header_test/.test(readFileSync(new URL('../firmware/test/run.sh', import.meta.url), 'utf8')))
+        regFail.push('firmware/test/run.sh no longer runs ota_header_test');
     if (!/pair_policy_test/.test(readFileSync(new URL('../firmware/test/run.sh', import.meta.url), 'utf8')))
         regFail.push('firmware/test/run.sh no longer runs pair_policy_test');
     if (!/follow_detect_test/.test(readFileSync(new URL('../firmware/test/run.sh', import.meta.url), 'utf8')))
@@ -1386,6 +1585,7 @@ if (/CMD:CRASH/.test(crashScan)) crFail.push('CMD:CRASH exists outside #ifdef SW
 const pioIni = readFileSync(new URL('../firmware/platformio.ini', import.meta.url), 'utf8');
 if (/SWEEP_BAT_LOG/.test(pioIni)) crFail.push('platformio.ini sets SWEEP_BAT_LOG -- the bench battery log would ship');
 if (/SWEEP_CRASH_TEST/.test(pioIni)) crFail.push('platformio.ini sets SWEEP_CRASH_TEST -- the crash hook would ship');
+if (/SWEEP_TRIAL_(CRASH|HANG)/.test(pioIni)) crFail.push("platformio.ini sets SWEEP_TRIAL_* -- every update would roll back");
 if (!/crashBreadcrumbTick\(/.test(wwSrc)) crFail.push('the 1 Hz task never updates the breadcrumb');
 // The C5's one saved frame lands in panic_abort on an abort() (bt.c:562 is one),
 // so the panic message is the only thing naming the cause there. IDF 5 only.
@@ -2110,6 +2310,19 @@ console.log('[signalsweep self-test] site survey live capture: ok');
                 ['no board yet', await launch(null, async () => {}), 'false false '],
                 ['owner picks another board meanwhile', await launch('LAST', async () => { cancelReconnect(); }), 'true false LAST,drop LAST']])
                 if (got !== want) lk.push(`launch, ${name}: ${got}, not ${want}`);
+            // Connected but the subscribe fails: the same session keeps failing
+            // ("Already connected") until it is let go. Bench: 2 min offline.
+            {
+                let open = false, bad = true, drops = 0;
+                localStorage.setItem('lastBleDeviceId', 'LAST');
+                global.BleClient = { isBonded: async () => false, getConnectedDevices: async () => open ? [{ deviceId: 'LAST' }] : [], write: async () => {},
+                    connect: async () => { open = true; }, disconnect: async () => { drops++; open = bad = false; },
+                    startNotifications: async () => { if (bad) throw new Error('Setting notification timeout.'); } };
+                setLink(null, true);
+                const first = await global.__lockT().tryReconnect(), second = await global.__lockT().tryReconnect();
+                if (first || !second || drops !== 1) lk.push(`a failed subscribe keeps the dead session: first=${first} second=${second} drops=${drops}`);
+                cancelReconnect(); setLink(null, false);
+            }
             // Paired over the cable, then unplugged: Bluetooth takes over by itself.
             const { pairThisPhone, reopenUsbQuietly, gotPair } = global.__lockT(), C = global.__capT(), usb = global.UsbSerial;
             const send = C.setSend(o => { if (o.raw === 'CMD:PAIR') setTimeout(() => gotPair({ addr: 'CABLE', secs: 120 }), 0); });

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 B0z0dcl0wn and the SignalSweep contributors
 
+#include "ota_update.h"
 #include "fw_version.h"
 #include "ble_serial.h"
 #include "mode_manager.h"
@@ -281,6 +282,12 @@ String getBleConfigJson() {
     doc["scan_restarts"] = getBleScanRestarts();   // BLE scan self-restarts this boot
     doc["wifi_scan"] = wifiScanOn;
     doc["alerts"] = getAlertCount();
+    doc["ota"] = otaSupported();   // can be updated by the app
+#if CONFIG_IDF_TARGET_ESP32C5
+    doc["chip"] = "c5";            // which update file it takes
+#else
+    doc["chip"] = "s3";
+#endif
     doc["al"] = true;   // rows in the push say which devices alerted
     // Alert log (alert_log.h). log_boot/log_secs are the board's current
     // ordering key: the app stores them as a "from here" bookmark when you
@@ -332,6 +339,8 @@ static void sendReply(const String& payload) {
     sendBleSerial(payload);
     sendUsbLine(payload);
 }
+
+void otaReply(const String& payload) { sendReply(payload); }
 
 static void sendConfigReply() {
     sendReply(getBleConfigJson());
@@ -764,6 +773,7 @@ class ServerCallbacks : public NimBLEServerCallbacks {
     void onDisconnect(NimBLEServer* pServer) override {
 #endif
         deviceConnected = false;
+        otaLinkLost();
         negotiatedMtu = 23;   // next peer renegotiates from scratch
         bleRxBuf = "";        // a half-sent command must not prefix the next peer's
         if (linkTrusted) playDisconnectionChirp();   // a refused stranger is not news
@@ -1028,6 +1038,9 @@ void processIncomingCommand(const String& rawCommand) {
             updateWatchersSignaturesJson(doc["signatures"].as<JsonArrayConst>());   // no second parse (C5 heap)
             ESP_LOGI(TAG, "Command updated signature rules database");
         }
+
+        // 1b. A board update: the signed head, base64. ota_update.cpp answers.
+        if (doc["ota"].is<const char*>()) otaRequest(doc["ota"], cmdViaBle);
 
         // 2. Alarm tuning: {"buzzer": true|false} mutes/unmutes the headless
         // buzzer from the phone (Mode B alarm tuning).
@@ -1366,6 +1379,7 @@ class RxCallbacks : public NimBLECharacteristicCallbacks {
 #endif
         std::string rxValue = pCharacteristic->getValue();
         nimbleHostTask = xTaskGetCurrentTaskHandle();   // onWrite runs on it
+        if (linkTrusted && otaOnBle()) { otaFeed((const uint8_t*)rxValue.data(), rxValue.size()); return; }
         bleRxBuf += rxValue.c_str();
         int nl;
         while ((nl = bleRxBuf.indexOf('\n')) >= 0) {

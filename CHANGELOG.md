@@ -4,6 +4,63 @@ All notable changes to SignalSweep are recorded here.
 
 ## [Unreleased]
 
+### Added -- Update the app from the app (Android)
+
+- **Why:** Check for updates found a new version, then left you in the browser to download the
+  file, find it and get past the warnings. Now a popup shows what's new, with **Update** and
+  **Skip**. Update downloads inside the app and opens Android's Install box. Open the new
+  version, connect, and it offers the matching board update.
+- **Still never by itself.** The check runs only when you tap it, and the download only when you
+  tap Update. The download comes only from this repo's releases and doesn't name your phone
+  model. The check does, like any web page you open.
+  Android refuses any file not signed with our key.
+- **Needs one new Android permission**, to open the Install box. Android asks you to allow it once.
+- **What's new is `WHATS-NEW.md`.** It is the text of the GitHub release, and a tag whose name is
+  not its heading fails the release build.
+
+### Added -- Update your board from the app (Android)
+
+- **Why:** updating took two trips: the app on the phone, then the board on a computer.
+  Now the app carries the matching firmware for both boards. Update the app, connect,
+  tap **Update board**. Works over Bluetooth or a USB cable. It never starts by itself and
+  adds no internet request.
+- **One last website update first.** Boards need a second firmware slot, which only the
+  web flasher can add. Leave **Erase** unticked and your settings, rules and log stay.
+  The app says so when it meets an older board.
+- **The old version stays until the new one proves itself.** The update goes in the spare
+  slot. A lost connection stops the update and changes nothing; reconnect and try again. A new version is on trial for 30 s: a crash, a
+  freeze or a power cut brings the old one back.
+- **Trap: Android's USB library throws when its send queue is full** (4096 bytes by default)
+  instead of waiting. The first update over a phone's cable died at 86 KB with `IO_ERROR`. The
+  app now asks for a 16 KB queue. Updates from a computer never go through that library.
+- **Trap: a USB status request damages data on its way into the ESP32.** Android's USB library
+  sends GET_STATUS whenever it reads an empty packet and has no read time limit. The chip then
+  writes that request's checksum (`b6 f4`) over bytes 8-9 of the packet coming in: 14 packets in
+  one update, each time caught by the file hash. The app now reads with a 200 ms limit, which
+  stops the requests. Any longer command sent over a phone's cable could be hit, not only updates.
+- **Trap: the C5's USB link stays up through a restart.** Nothing drops, so the app asks for the
+  version until the board answers, and ignores an answer from before the restart.
+- **"Both on" waits for the trial.** On a cable the phone powers the board, so unplugging right
+  after the restart is a power cut and the old version comes back. The app now says "Keep it
+  powered for 30 seconds" until the board has kept the new version.
+- **Trap: a Bluetooth connect that fails halfway has to hang up.** Otherwise every retry gets
+  the same half-open session back and the phone never reconnects.
+- **Signed.** The board checks an ECDSA P-256 signature over the board type, version, size and
+  SHA-256 before it erases anything, and the whole file's hash before it switches. Unsigned,
+  altered, wrong-board and older files are refused. Behind the PIN, if you set one.
+- **Wire:** `{"ota":"<base64 head>"}`, then raw bytes on that same link, at most 8192
+  unconfirmed. The board answers `ready`, `got` (every 4096 saved), `done`, `no` or `fail`.
+  `CMD:CFG` gains `ota` and `chip`.
+- **Traps found on the bench:**
+  - A cable sender that waits for nothing loses 2-4%: USB drops bytes when the queue is full.
+  - Any byte used to restart the 5 s "sender is gone" clock, so a reopened app's keepalive held
+    a cut-off board deaf. The clock now runs per whole 4096-byte block.
+  - A `got` can sit in the USB transmit buffer until the next line pushes it out, and both sides
+    waited forever. The board repeats itself every 0.5 s of quiet.
+  - The Arduino core accepts a new version before `setup()` unless `verifyRollbackLater()` says no,
+    and the S3 has no loop watchdog, so a freeze needs its own 60 s timer.
+- `app0` shrinks from 5.9 MB to 2.9 MB (the C5 firmware is 1.7 MB). Nothing else moves.
+
 ### Added -- Phone alerts (Android)
 
 - **Why:** a muted, lights-off board in a bag should still reach you. Settings >

@@ -89,6 +89,9 @@ String getBleConfigJson();
 /** @brief Ask main's loop() to reboot shortly (lets the BLE reply flush). */
 void requestReboot();
 
+/** @brief An update reply (ota_update.cpp), to Bluetooth and the cable. loop() only. */
+void otaReply(const String& payload);
+
 /** @brief True once requestReboot() has been called and the delay has passed. */
 bool rebootDue();
 

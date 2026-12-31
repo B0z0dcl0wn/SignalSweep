@@ -25,6 +25,7 @@ window.Geolocation = Geolocation;
 window.App = App;
 // Ours (KeepAlive.java), Android only; app.js checks the platform first.
 window.KeepAlive = registerPlugin('KeepAlive');
+window.Updater = registerPlugin('Updater');
 // Android has no WebSerial -- the API is simply absent from the platform, not
 // gated behind a flag -- so driving the device over the cable from a phone
 // needs the USB host stack directly. On web this import resolves to a stub

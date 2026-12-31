@@ -42,6 +42,8 @@
     <!-- Permissions -->
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Updater.java: opens Android's own Install box, on a tap. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <!-- USB host, so the phone can drive the device over a USB-C cable while
          its BLE radio is quiet. required=false: the app is fully usable over

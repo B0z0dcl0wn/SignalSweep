@@ -6,12 +6,17 @@ reflashed, and nothing else would notice before a user does.
 
   python test_distribution.py
 """
+import os
 import csv
 import json
 import re
+import subprocess
+import sys
 from pathlib import Path
 
 import install
+sys.path.insert(0, "firmware")
+from make_update import release_key
 
 ROOT = Path(__file__).resolve().parent
 MANIFEST = json.loads((ROOT / "site/manifest.json").read_text())
@@ -35,10 +40,56 @@ def test_coredump_partition():
     assert "coredump" in rows, "no coredump partition"
     assert int(rows["coredump"][3], 16) == 0x600000 and int(rows["coredump"][4], 16) >= 0x10000
     assert int(rows["spiffs"][3], 16) == 0x610000 and int(rows["spiffs"][4], 16) == 0x1F0000
-    assert int(rows["app0"][3], 16) + int(rows["app0"][4], 16) <= 0x600000
+    # Two firmware slots, so an update never overwrites the version that is running.
+    # app0 stays at 0x10000: the flasher, install.py and old boards all write there.
+    slot = {n: (int(rows[n][3], 16), int(rows[n][4], 16)) for n in ("app0", "app1") if n in rows}
+    assert slot == {"app0": (0x10000, 0x2F0000), "app1": (0x300000, 0x300000)}, slot
+    assert (int(rows["nvs"][3], 16), int(rows["nvs"][4], 16)) == (0x9000, 0x5000)
+    for fw in (ROOT / "firmware/.pio/build").glob("*/firmware.bin"):
+        assert fw.stat().st_size <= 0x2F0000, f"{fw} does not fit a slot"
+
+
+def test_board_updates():
+    """The app carries signed firmware. Never an unsigned file, never the bench
+    key, never a private key in the tree."""
+    key = (ROOT / "firmware/src/ota_key.h").read_text(encoding="utf-8")
+    assert "PRIVATE" not in key and key.count("BEGIN PUBLIC KEY") <= 1, "ota_key.h holds one PUBLIC key"
+    pub = subprocess.run(["openssl", "ecparam", "-name", "prime256v1", "-genkey", "-noout"], check=True, capture_output=True).stdout
+    pub = subprocess.run(["openssl", "pkey", "-pubout"], input=pub, check=True, capture_output=True).stdout.decode().replace("\r", "")
+    good = '#define OTA_RELEASE_KEY "' + pub.replace("\n", "\\n") + '"\n'
+    assert release_key(good) == pub, "a good key is refused"
+    for name, bad in {"empty": '#define OTA_RELEASE_KEY ""\n', "only in a comment": "// " + good + '#define OTA_RELEASE_KEY ""\n',
+                      "no line breaks": good.replace("\\n", ""), "damaged": good.replace("MFkw", "MFkx")}.items():
+        assert release_key(bad) is None, f"a key boards cannot read passes: {name}"
+    if release_key(key) is None:
+        # Boards flashed without it would refuse every later update from the app.
+        msg = "NO RELEASE KEY: make the update signing key before any release (firmware/src/ota_key.h)"
+        assert not os.environ.get("GITHUB_ACTIONS"), msg
+        print("*" * len(msg), msg, "*" * len(msg), sep="\n")
+    wf = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
+    order = [wf.index(s) for s in ("assemble.sh s3", "assemble.sh c5", "make_update.py s3", "make_update.py c5",
+                                   "npx cap sync android", "bundle-fw.mjs", "gradlew --no-daemon assembleRelease")]
+    assert order == sorted(order), f"release.yml signs or bundles out of order: {order}"
+    assert wf.count("--release") == 2, "CI must check the key against ota_key.h"
+    assert "firmware/keys/" in (ROOT / ".gitignore").read_text(encoding="utf-8")
+
+
+def test_whats_new():
+    """WHATS-NEW.md is the release text, and the app's popup shows its bullets."""
+    head, *rest = [l for l in (ROOT / "WHATS-NEW.md").read_text(encoding="utf-8").splitlines() if l.strip()]
+    assert re.fullmatch(r"# v\d+\.\d+\.\d+", head), f"WHATS-NEW.md starts with '# vX.Y.Z', not {head!r}"
+    assert 1 <= len(rest) <= 12, "WHATS-NEW.md: 1 to 12 bullets"
+    for l in rest:
+        assert l.startswith("- ") and len(l) <= 100, f"one short line per bullet: {l!r}"
+    if os.environ.get("GITHUB_REF_TYPE") == "tag":
+        assert head == "# " + os.environ["GITHUB_REF_NAME"], f"write WHATS-NEW.md for this release first, it says {head!r}"
+    wf = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
+    assert "body_path: WHATS-NEW.md" in wf and "generate_release_notes" not in wf, "the release text is WHATS-NEW.md"
 
 
 def main():
+    test_board_updates()
+    test_whats_new()
     builds = {b["chipFamily"]: b for b in MANIFEST["builds"]}
     assert set(install.BOARDS) == {"s3", "c5"}, sorted(install.BOARDS)
     for board, fam in CHIP_FAMILY.items():

@@ -2,6 +2,7 @@
 // Copyright (C) 2026 B0z0dcl0wn and the SignalSweep contributors
 
 #include <Arduino.h>
+#include "ota_update.h"
 #include "fw_version.h"
 #include "hardware_manager.h"
 #include "ble_serial.h"
@@ -25,6 +26,7 @@
 #endif
 
 void setup() {
+    otaTrialBegin();   // before anything that can hang
     Serial.begin(115200);
     delay(500);
     Serial.println("\n=================================");
@@ -97,6 +99,12 @@ void setup() {
     esp_task_wdt_reconfigure(&wdt);
     enableLoopWDT();
 #endif
+#ifdef SWEEP_TRIAL_CRASH   // bench only: a new version that cannot start must roll back
+    __builtin_trap();
+#endif
+#ifdef SWEEP_TRIAL_HANG
+    for (;;) delay(1000);
+#endif
 }
 
 // Hold BOOT for this long to wipe the device back to factory defaults.
@@ -136,7 +144,9 @@ void loop() {
     // tap back to anymore — one always-on detector). Red flash + warning tone
     // every second while held is the "let go now" signal; releasing early
     // aborts.
+    otaTrialTick();
     if (rebootDue()) {
+        otaTrialKeep();
         Serial.println("[BLE] Identity changed — restarting.");
         Serial.flush();
         ESP.restart();
@@ -174,12 +184,15 @@ void loop() {
     }
 
     bleSerialTick();
+    otaTick();
 
     // Resume the detector after a capture ends. The capture task deletes itself,
     // so it can't restart the detector from inside; it flags this instead.
     captureTick();
 
     batteryTick();
+
+    if (otaOnCable()) return;   // these bytes are the update, not commands
 
     // USB host session, chirped like the BLE link. A plugged-in cable is not a
     // connection: the USB-Serial-JTAG stack's idea of "connected" is a host
