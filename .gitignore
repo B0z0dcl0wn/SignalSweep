@@ -44,6 +44,9 @@ SingalSweep_OLD/
 SignalSweep_OLD/
 
 # Signing material — never commit
+firmware/keys/
+*.pem
+*.ssu
 *.keystore
 *.jks
 keystore.properties

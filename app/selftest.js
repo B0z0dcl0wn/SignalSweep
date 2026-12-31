@@ -226,14 +226,16 @@ console.log('[signalsweep self-test] app reads every CMD:CFG field: ok');
 // sides must build the string by the same rule from the same tree.
 {
     const { appVersion } = await import('./vite.config.js');
-    let py = spawnSync('python', ['firmware/fw_version.py'], { encoding: 'utf8' });
-    if (py.error) py = spawnSync('python3', ['firmware/fw_version.py'], { encoding: 'utf8' });
+    let pyBin = 'python', py = spawnSync(pyBin, ['firmware/fw_version.py'], { encoding: 'utf8' });
+    if (py.error) py = spawnSync(pyBin = 'python3', ['firmware/fw_version.py'], { encoding: 'utf8' });
     const fw = (py.stdout || '').trim(), app = appVersion();
     if (py.status !== 0 || fw !== app) {
         console.log('FAIL: firmware/fw_version.py says', JSON.stringify(fw), 'but vite.config.js says', JSON.stringify(app), py.stderr || '');
         process.exit(1);
     }
     const ini = readFileSync(new URL('../firmware/platformio.ini', import.meta.url), 'utf8');
+    const num = spawnSync(pyBin, ['firmware/fw_version.py', '--test'], { encoding: 'utf8' });
+    if (num.status !== 0) { console.log('FAIL: fw_version.py --test', num.stderr); process.exit(1); }
     if ((ini.match(/^extra_scripts = pre:fw_version\.py/gm) || []).length < 2) {
         console.log('FAIL: platformio.ini must run fw_version.py in [common] AND [env:c5] (c5 does not extend common)');
         process.exit(1);
@@ -1289,6 +1291,8 @@ for (const want of ['"3081"', '"3082"', '"3083"', '"flipper"', '"Pineapple_"', '
         regFail.push('firmware/test/run.sh no longer runs capture_summary_test');
     if (!/battery_test/.test(readFileSync(new URL('../firmware/test/run.sh', import.meta.url), 'utf8')))
         regFail.push('firmware/test/run.sh no longer runs battery_test');
+    if (!/ota_header_test/.test(readFileSync(new URL('../firmware/test/run.sh', import.meta.url), 'utf8')))
+        regFail.push('firmware/test/run.sh no longer runs ota_header_test');
     if (!/pair_policy_test/.test(readFileSync(new URL('../firmware/test/run.sh', import.meta.url), 'utf8')))
         regFail.push('firmware/test/run.sh no longer runs pair_policy_test');
     if (!/follow_detect_test/.test(readFileSync(new URL('../firmware/test/run.sh', import.meta.url), 'utf8')))
