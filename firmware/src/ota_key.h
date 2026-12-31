@@ -6,5 +6,5 @@
 // no release updates, and CI refuses to publish it (test_distribution.py). Bench builds also accept SWEEP_DEV_KEY (fw_version.py).
 #ifndef OTA_KEY_H
 #define OTA_KEY_H
-#define OTA_RELEASE_KEY ""
+#define OTA_RELEASE_KEY "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEpsRLxRUxhtXNXEVYGcqer/Q5FSNA\nbCJBX3iU/rnfz5LHVMDz2is0dOvaNtpy/BaE0pLnAUbpvq9eu8QvHcaKjw==\n-----END PUBLIC KEY-----\n"
 #endif
