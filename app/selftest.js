@@ -157,6 +157,83 @@ if (cfgKeys.length < 5 || cfgUnread.length) {
 }
 console.log('[signalsweep self-test] app reads every CMD:CFG field: ok');
 
+// Board updates: signed, behind the PIN gate, and saved only from loop().
+{
+    const rd = f => readFileSync(new URL('../firmware/src/' + f, import.meta.url), 'utf8').replace(/\r/g, '');
+    const ota = rd('ota_update.cpp'), ble = rd('ble_serial.cpp'), main = rd('main.cpp'), f = [];
+    if (!/if \(linkTrusted && otaOnBle\(\)\) \{ otaFeed\(/.test(ble)) f.push('onWrite feeds the updater without checking linkTrusted');
+    const tick = ota.slice(ota.indexOf('void otaTick()'));
+    for (const c of ['esp_ota_write(', 'esp_ota_begin(', 'esp_ota_set_boot_partition('])
+        if (ota.split(c).length !== 2 || !tick.includes(c)) f.push(c + ') must appear once, in or below otaTick()');
+    if (!(tick.indexOf('sigOk(') > 0 && tick.indexOf('sigOk(') < tick.indexOf('esp_ota_begin('))) f.push('the spare slot is erased before the signature is checked');
+    if (!(tick.indexOf('memcmp(') > 0 && tick.indexOf('memcmp(') < tick.indexOf('esp_ota_set_boot_partition('))) f.push('boots a file whose hash was not checked');
+    if (!/if \(otaOnCable\(\)\) return;[\s\S]*while \(Serial\.available\(\)\)/.test(main)) f.push('loop() reads update bytes as commands');
+    if (!/otaLastMs > OTA_REPEAT_MS/.test(tick)) f.push('a lost confirmation deadlocks a cable update');
+    if (!/bool verifyRollbackLater\(\) \{ return true; \}/.test(ota)) f.push('new versions are accepted without a trial');
+    if (!/ESP_OTA_IMG_PENDING_VERIFY[\s\S]*esp_timer_start_once/.test(ota)) f.push('a hung new version never rolls back (S3 has no loop watchdog)');
+    // Any byte used to restart the clock, so a reopened app's CMD:HOST kept a cut-off board deaf.
+    if (!/millis\(\) - otaBlockMs > OTA_QUIET_MS/.test(tick) || /otaBlockMs/.test(ota.slice(ota.indexOf('void otaFeed('), ota.indexOf('void otaRequest(')) + ota.slice(ota.indexOf('static size_t otaRead('), ota.indexOf('void otaTick()')))) f.push('stray bytes keep a stopped update alive');
+    if (f.length) { console.log('FAIL: board update:', f.join('; ')); process.exit(1); }
+    console.log('[signalsweep self-test] board updates are signed, gated and on trial: ok');
+}
+
+// Update board: the app's half, against a pretend board that keeps the rules.
+{
+    const { verNum, boardUpdateState, sendBoardUpdate, onOta, setUpd, updText, OTA_WHY } = global.__updT(), C = global.__capT(), f = [];
+    for (const [label, want] of [['v0.14.1', 1401000], ['v0.14.1 alpha 31-g92b75e3', 1401031], ['v0.14.1 alpha 31-g92b75e3-dirty', 1401031],
+        ['v0.14.1 alpha dirty', 1401000], ['v0.15.0', 1500000], ['v1.2.3', 10203000], ['alpha abc', 0], ['', 0], ['v0.14.1 alpha 1200-gabc', 1401999]])
+        if (verNum(label) !== want) f.push(`verNum(${label}) = ${verNum(label)}, fw_version.py says ${want}`);
+    const info = { ver: 'v0.15.0', num: 1500000 };
+    for (const [fw, ota, i, want] of [['v0.14.1', true, info, 'offer'], ['v0.14.1', false, info, 'website'], ['', false, info, 'website'], ['v0.15.0', true, info, 'none'],
+        ['v0.16.0', true, info, 'none'], ['v0.14.1', true, null, 'none'], [null, false, info, 'none']])
+        if (boardUpdateState(fw, ota, i) !== want) f.push(`board ${fw} ota=${ota} bundled=${!!i}: ${boardUpdateState(fw, ota, i)}, not ${want}`);
+    const why = [...new Set([...readFileSync(new URL('../firmware/src/ota_update.cpp', import.meta.url), 'utf8').matchAll(/(?:why = |otaFail\(|: )"(\w+)"/g)].map(m => m[1]))];
+    for (const w of [...why, 'bad', 'chip', 'old', 'size', 'sig', 'lost']) if (!OTA_WHY[w]) f.push('no wording for "' + w + '"');
+
+    const file = new Uint8Array(152 + 50000).map((_, i) => (i * 7 + (i >> 8)) & 255);
+    const run = async ({ dropAt = 0, cancelAt = 0, sayNo = '', sumBad = false, twice = false, busy = false } = {}) => {
+        let got = 0, sent = 0, most = 0, starts = 0, others = 0, over = false; const body = [];
+        const say = m => setTimeout(() => onOta(m), 0);
+        const send = C.setSend(o => { if (o.ota) { starts++; say(sayNo ? { ota: 'no', why: sayNo } : { ota: 'ready' }); } else others++; });
+        const realFetch = global.fetch;
+        global.fetch = async () => ({ ok: true, arrayBuffer: async () => file.buffer.slice(0) });
+        setUpd({ chip: 'c5', info, fw: 'v0.14.1', busy, write: async part => {
+            if (over) return;
+            sent += part.length; body.push(...part); most = Math.max(most, sent - got);
+            if (cancelAt && sent >= cancelAt) { cancelAt = 0; over = true; global.__updT().cancelBoardUpdate(); say({ ota: 'fail', why: 'stopped' }); return; }
+            if (dropAt && sent >= dropAt) { over = true; setTimeout(() => onOta({ ota: 'fail', why: 'lost' }), 0); return; }
+            const upTo = sent === 50000 ? sent : Math.floor(sent / 4096) * 4096;
+            if (upTo > got) setTimeout(() => onOta({ ota: 'got', n: got }), 1);   // the board repeats itself
+            if (upTo > got) setTimeout(() => { got = upTo; onOta({ ota: 'got', n: got }); if (got === 50000) onOta(sumBad ? { ota: 'fail', why: 'sum' } : { ota: 'done' }); }, 8);
+        } });
+        const runs = [sendBoardUpdate()]; if (twice) runs.push(sendBoardUpdate());
+        if (!busy && await global.sendCommandNowT({ raw: 'CMD:HOST' }) !== false) others++;
+        await Promise.all(runs);
+        global.fetch = realFetch; C.setSend(send);
+        return { starts, most, others, same: body.length === 50000 && body.every((b, i) => b === file[152 + i]), text: updText() };
+    };
+    let r = await run({ twice: true });
+    if (r.starts !== 1) f.push('two taps started ' + r.starts + ' updates');
+    if (!r.same) f.push('the file did not arrive intact');
+    if (r.most > 8192) f.push('left ' + r.most + ' bytes unconfirmed, the board holds 8192');
+    if (r.others) f.push('sent ' + r.others + ' other messages into the file');
+    if (!/restarting/i.test(r.text)) f.push('after done it says: ' + r.text);
+    for (const [name, o, want] of [['lost', { dropAt: 20000 }, /still on v0\.14\.1/], ['cancel', { cancelAt: 20000 }, /still on v0\.14\.1/], ['refused', { sayNo: 'sig' }, /not signed/i],
+        ['damaged', { sumBad: true }, /still on v0\.14\.1/], ['capture running', { busy: true }, /recording|capture/i]]) {
+        r = await run(o);
+        if (!want.test(r.text)) f.push(name + ' says: ' + r.text);
+        if (o.busy && r.starts) f.push('started during a capture');
+    }
+    // It can start, look fine, and still roll back: judged each time it returns.
+    setUpd({ chip: 'c5', info, fw: 'v0.14.1' });
+    const { judge } = global.__updT(), named = devName => judge(devName[0], devName[1]);
+    await run({});
+    for (const [name, back, want] of [['new version up', ['v0.15.0', 'SignalSweep'], /^Both on v0\.15\.0/], ['rolled back later', ['v0.14.1', 'SignalSweep'], /went back to v0\.14\.1/]])
+        if (!want.test(named(back))) f.push(name + ' says: ' + named(back));
+    if (f.length) { console.log('FAIL: Update board:', f.join('; ')); process.exit(1); }
+    console.log('[signalsweep self-test] Update board: ok');
+}
+
 // PIN pairing: one flag, linkTrusted, stands between a stranger and the board.
 // Every way in and out over BLE has to test it, and nothing but a finished PIN
 // pairing (or having no PIN) may set it.
@@ -247,10 +324,10 @@ console.log('[signalsweep self-test] app reads every CMD:CFG field: ok');
     const calls = appSrc.match(/checkForUpdate\b/g) || [];
     // The other fetch is loadVendors() reading the bundled oui.txt/bt-company.txt.
     const local = [...appSrc.matchAll(/\btext\('([^']*)'\)/g)].map(m => m[1]);
-    if (fetches.length !== 2 || !/fetch\(u\)/.test(appSrc) || local.join() !== 'oui.txt,bt-company.txt' ||
+    if (fetches.length !== 4 || !/fetch\(u\)/.test(appSrc) || !/fetch\('fw\/info\.json'\)/.test(appSrc) || !/fetch\('fw\/' \+ boardChip \+ '\.ssu'\)/.test(appSrc) || local.join() !== 'oui.txt,bt-company.txt' ||
         !/fetch\(RELEASES_API,/.test(body) || calls.length !== 1 ||
         !/RELEASES_API = 'https:\/\/api\.github\.com\/repos\/B0z0dcl0wn\/SignalSweep\/releases\/latest';/.test(appSrc)) {
-        console.log('FAIL: app.js fetches only the bundled vendor lists and fetch(RELEASES_API) inside checkForUpdate(), ' +
+        console.log('FAIL: app.js fetches only the bundled vendor lists, the bundled fw/ files and fetch(RELEASES_API) inside checkForUpdate(), ' +
                     'called from nowhere in app.js (only the Settings button)');
         process.exit(1);
     }

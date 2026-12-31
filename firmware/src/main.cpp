@@ -99,6 +99,12 @@ void setup() {
     esp_task_wdt_reconfigure(&wdt);
     enableLoopWDT();
 #endif
+#ifdef SWEEP_TRIAL_CRASH   // bench only: a new version that cannot start must roll back
+    __builtin_trap();
+#endif
+#ifdef SWEEP_TRIAL_HANG
+    for (;;) delay(1000);
+#endif
 }
 
 // Hold BOOT for this long to wipe the device back to factory defaults.
@@ -178,12 +184,15 @@ void loop() {
     }
 
     bleSerialTick();
+    otaTick();
 
     // Resume the detector after a capture ends. The capture task deletes itself,
     // so it can't restart the detector from inside; it flags this instead.
     captureTick();
 
     batteryTick();
+
+    if (otaOnCable()) return;   // these bytes are the update, not commands
 
     // USB host session, chirped like the BLE link. A plugged-in cable is not a
     // connection: the USB-Serial-JTAG stack's idea of "connected" is a host

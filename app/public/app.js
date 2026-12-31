@@ -1663,6 +1663,7 @@
                 // A PIN-locked board sends this and nothing else until we prove
                 // ourselves.
                 if (data.locked) { onBoardLocked(data); return; }
+                if (typeof data.ota === 'string') { onOta(data); return; }   // CFG's "ota" is a boolean
                 if (data.pair) { lastPair = data.pair; return; }   // reply to CMD:PAIR
                 if (data.pinerr) { lastPinErr = data.pinerr; return; }
                 // Capture progress / completion frame ({"cap":{...}}).
@@ -1772,7 +1773,7 @@
         document.addEventListener('visibilitychange', () => {
             // The OS drops the lock on hide without telling us; forget it so we re-request.
             if (document.visibilityState !== 'visible') { capWakeLock = null; return; }
-            if (capturing || cableWake) capAcquireWake();
+            if (capturing || cableWake || updOn) capAcquireWake();
         });
 
         function capNativeFs() {
@@ -3366,6 +3367,7 @@
         const RELEASES_DL = 'https://github.com/B0z0dcl0wn/SignalSweep/releases/download/';
         const FLASHER_URL = 'https://flash.signalsweep.net/';
         let devFw = null;          // null = not connected; '' = board reports none (pre-fw firmware)
+        let boardOta = false, boardChip = '';   // can the app update it, and which file it takes
         let fwBarDismissed = false;   // per connect, reset in clearLiveState()
         const relVer = s => { const m = /^v(\d+)\.(\d+)\.(\d+)$/.exec(s || ''); return m ? [+m[1], +m[2], +m[3]] : null; };
         const baseVer = s => { const m = /^v(\d+)\.(\d+)\.(\d+)/.exec(s || ''); return m ? [+m[1], +m[2], +m[3]] : null; };
@@ -3393,17 +3395,134 @@
             if (window.Capacitor && window.Capacitor.isNativePlatform()) location.href = url;
             else window.open(url, '_blank', 'noopener');
         }
+        // ---- Update board ----
+        // The APK carries the firmware it was released with (app/tools/bundle-fw.mjs),
+        // signed, so one app update brings the board along with no more downloads.
+        // The hosted app carries none and points at the flasher as before.
+        const verNum = s => {   // the same rule as firmware/fw_version.py fw_num()
+            const m = /^v(\d+)\.(\d+)\.(\d+)(?: alpha (\d+)-g)?/.exec(s || '');
+            return m ? m[1] * 10000000 + m[2] * 100000 + m[3] * 1000 + Math.min(+(m[4] || 0), 999) : 0;
+        };
+        const boardUpdateState = (fw, ota, info) =>
+            fw === null || !info || verNum(fw) >= info.num ? 'none' : ota ? 'offer' : 'website';
+        const OTA_WINDOW = 8192;   // the board's buffer: never leave more than this unconfirmed
+        const OTA_WHY = { bad: 'The update file is damaged.', chip: 'This update is for a different board.',
+            size: 'This board has no room for the update.', old: 'Your board already has a newer version.',
+            sig: 'The update is not signed by SignalSweep, so the board refused it.',
+            busy: 'Your board is busy. Try again in a minute.', stopped: 'Update stopped.', lost: 'Lost the connection.',
+            sum: 'The update arrived damaged.', flash: 'The board could not save the update.', none: 'The board did not answer.' };
+        let fwInfo = null;         // { ver, num } of the bundled files, null when there are none
+        let updOn = false;         // from the tap until it ends; nothing else may be sent meanwhile
+        let updSay = '';           // progress or result shown in the bar
+        let updGot = 0, updMsg = null, updWake = null, updCancel = false;
+        let updWant = null;        // { num, ver, from, name } sent; judged when the board is back
+        let updWrite = null;       // selftest's pretend link
+        if (typeof window !== 'undefined' && window.Capacitor && window.Capacitor.isNativePlatform())
+            fetch('fw/info.json').then(r => r.ok ? r.json() : null).then(i => { fwInfo = i; paintVersion(); }).catch(() => {});
+
+        function onOta(m) {
+            if (m.ota === 'got') {
+                if (m.n <= updGot) return;   // the board repeats itself when it goes quiet
+                updGot = m.n;
+            } else updMsg = m;
+            if (updWake) updWake();
+        }
+        function otaWait(ms) {
+            return new Promise(res => {
+                const t = setTimeout(done, ms);
+                function done() { clearTimeout(t); updWake = null; res(); }
+                updWake = done;
+            });
+        }
+        function otaWrite(part) {
+            if (updWrite) return updWrite(part);
+            if (connectionType === 'USB') return window.UsbSerial.write({ portId: usbPortId, data: bytesToB64(part) });
+            return window.BleClient.writeWithoutResponse(bleDevice.deviceId, NUS_SERVICE_UUID, NUS_RX_UUID,
+                new DataView(part.buffer, part.byteOffset, part.length));
+        }
+        function updPaint(say) { updSay = say; paintVersion(); }
+
+        async function sendBoardUpdate() {
+            if (updOn) return;
+            if (capturing || logSession) { updPaint('Stop the recording or capture first, then update.'); return; }
+            updOn = true; updCancel = false; updGot = 0; updMsg = null; updWant = null;
+            const from = devFw || 'its old version';
+            updPaint('Getting ready...');
+            capAcquireWake();
+            let why = '';
+            try {
+                const r = await fetch('fw/' + boardChip + '.ssu');
+                if (!r.ok) throw new Error('no file for this board');
+                const f = new Uint8Array(await r.arrayBuffer()), body = f.subarray(152), size = body.length;
+                const want = { num: fwInfo.num, ver: fwInfo.ver, from, name: devName };
+                await sendCommand({ ota: bytesToB64(f.subarray(0, 152)) });
+                if (!updMsg) await otaWait(8000);
+                if (!updMsg || updMsg.ota !== 'ready') why = (updMsg && updMsg.why) || 'none';
+                else {
+                    updMsg = null;
+                    let step = 4096;
+                    if (connectionType === 'BLE' && !updWrite) step = Math.min(509, await window.BleClient.getMtu(bleDevice.deviceId) - 3);
+                    let at = 0, shown = -1;
+                    while (!updMsg) {
+                        const n = Math.min(step, size - at, OTA_WINDOW - (at - updGot));
+                        if (n > 0 && !updCancel) { await otaWrite(body.subarray(at, at + n)); at += n; }
+                        else {
+                            // The board gives up after 5 s without a whole block and
+                            // says so; silence for longer means the link is gone.
+                            const before = updGot;
+                            await otaWait(9000);
+                            if (!updMsg && updGot === before) { updMsg = { ota: 'fail', why: 'none' }; break; }
+                        }
+                        const pct = Math.floor(updGot * 100 / size);   // what the board has, not what the phone sent
+                        if (pct !== shown && !updMsg) { shown = pct; updPaint(updCancel ? 'Stopping...' : 'Sending... ' + pct + '%. Keep your phone nearby.'); }
+                    }
+                    // The last word can be lost to the restart itself.
+                    if (updMsg.ota === 'done' || (updMsg.why === 'lost' && updGot === size)) updWant = want;
+                    else why = updMsg.why;
+                }
+            } catch (e) { console.error('Board update:', e); why = why || (updMsg && updMsg.why) || 'lost'; }
+            updOn = false;
+            capReleaseWake();
+            updPaint(updWant ? 'Saved. Your board is restarting...'
+                             : (OTA_WHY[why] || OTA_WHY.stopped) + ' Your board is still on ' + from + '.');
+        }
+        function cancelBoardUpdate() { updCancel = true; updPaint('Stopping...'); }
+
+        // Back after the restart: did the new version stay? Kept until another
+        // board answers, because a bad version can start and still roll back.
+        function judgeUpdate(name) {
+            if (!updWant || name !== updWant.name) return;
+            updSay = verNum(devFw) >= updWant.num ? 'Both on ' + updWant.ver + '.'
+                : 'The update didn\'t start properly, so your board went back to ' + devFw + '.';
+            fwBarDismissed = false;
+        }
+
         function paintVersion() {
             const fwEl = document.getElementById('ver-fw');
             if (fwEl) fwEl.textContent = devFw === null ? '-' : (devFw || 'not reported (older firmware)');
             const bar = document.getElementById('fw-bar');
             if (!bar) return;
-            const show = !fwBarDismissed && fwBehind(APP_VERSION, devFw);
-            bar.hidden = !show;
-            if (show) document.getElementById('fw-bar-msg').textContent =
-                'Firmware ' + (devFw || '(no version)') + ' is older than this app (' + APP_VERSION + ').';
+            const st = boardUpdateState(devFw, boardOta, fwInfo);
+            const old = st === 'website' || (!fwInfo && fwBehind(APP_VERSION, devFw));
+            bar.hidden = !(updOn || updSay || (!fwBarDismissed && (st === 'offer' || old)));
+            if (bar.hidden) return;
+            const board = devFw || 'an older version';
+            document.getElementById('fw-bar-msg').textContent = updSay ||
+                (st === 'offer' ? 'Your board is on ' + board + '. This app has ' + fwInfo.ver + '.'
+                 : st === 'website' ? 'Your board is on ' + board + '. One last update from a computer, then it\'s done from here.'
+                 : 'Firmware ' + (devFw || '(no version)') + ' is older than this app (' + APP_VERSION + ').');
+            document.getElementById('fw-bar-web').hidden = updOn || !!updSay || !old;
+            const go = document.getElementById('fw-bar-go');
+            go.hidden = updOn || st !== 'offer';
+            go.textContent = updSay ? 'Try again' : 'Update board';
+            const no = document.getElementById('fw-bar-no');
+            no.textContent = updOn ? 'Cancel' : updSay ? 'OK' : 'Not now';
+            no.hidden = updOn && updCancel;
         }
-        function dismissFwBar() { fwBarDismissed = true; paintVersion(); }
+        function dismissFwBar() {
+            if (updOn) { cancelBoardUpdate(); return; }
+            updSay = ''; fwBarDismissed = true; paintVersion();
+        }
         // ponytail: the ONLY network request this app makes on its own account,
         // and only when tapped. No background check: a detector that phones home
         // leaves a trail. Nothing about the board goes in it. selftest pins this.
@@ -3437,6 +3556,8 @@
 
         function applyConfigToSettings(cfg) {
             devFw = typeof cfg.fw === 'string' ? cfg.fw : '';
+            boardOta = !!cfg.ota; boardChip = cfg.chip || '';
+            judgeUpdate(cfg.ble_name || 'SignalSweep');
             paintVersion();
             if (typeof cfg.uptime === 'number') setTimeout(function () { readPendingLog(cfg.ble_name); }, 1500);
             const nameEl = document.getElementById('cfg-name');
@@ -5923,7 +6044,7 @@
         // pending means the partial lost its tail -- drop it, or it glues onto
         // this message and both are discarded (bench: a torn push ate the sdls
         // reply after it). Never on USB/serial: a byte stream splits anywhere.
-        const RX_MSG_START = /^(\{"(status|cfg|sdls|sdget|sdrm|cap|logrd|ring|hunt|signatures|locked|pair|pinerr)"|SDF:|LOG:|CAP:)/;
+        const RX_MSG_START = /^(\{"(status|cfg|sdls|sdget|sdrm|cap|logrd|ring|hunt|signatures|locked|pair|pinerr|ota)"|SDF:|LOG:|CAP:)/;
         function processIncomingChunk(chunk, isBle) {
             if (isBle && rxBuffer && RX_MSG_START.test(chunk)) {
                 rxDropped++;
@@ -5975,6 +6096,12 @@
         }
 
         async function sendCommandNow(cmdObj) {
+            // Mid-update every byte on the link is firmware: anything else would
+            // land inside the file (CMD:HOST rides the cable every 2 s).
+            if (updOn && !cmdObj.ota) {
+                if (!cmdObj.raw && !cmdObj.time) showToast('Your board is updating. Try again after.', '✕');
+                return false;
+            }
             const jsonStr = (cmdObj.raw || JSON.stringify(cmdObj)) + '\n';
             if (connectionType === 'BLE') {
                 try {
@@ -6315,6 +6442,7 @@
             if (ras) ras.classList.remove('active');   // its row is gone with liveMatches
             lockCh = 0; paintLock();
             setPinUi(null);
+            if (updOn) onOta({ ota: 'fail', why: 'lost' });
             devFw = null; fwBarDismissed = false; paintVersion();   // per board, like the ignore list
             // A readback in flight will never complete once the link is gone --
             // fail it now rather than leave the promise hanging and lock out the
@@ -6431,6 +6559,10 @@
                                      capIngestUsbLine, capApplyCardFrame, capRate, capPaintLive, liveCap: () => liveCap });
             window.__lockT = () => ({ checkPhoneAlerts, setPhoneAlerts, setBeepUi, boardNear, setOffScreen: v => { offScreen = v; }, setWant, syncKeepAlive, askNotify, updateConnectionUI, ingestTargets, clearLiveState, setHunt: m => { huntMac = m; }, known: m => !!liveMatches[m], lockPlan, onBoardLocked, pinOk, suggestPin, setPinUi, showTab, connectLastBoard, cancelReconnect, pairThisPhone, reopenUsbQuietly, connectWebBluetooth, friendlyError, setGatt: g => { gattServer = g; }, gotCfg: () => { cfgSeen = true; }, gotPair: p => { lastPair = p; }, currentSetting: () => currentSetting, tryReconnect, cfgSeen: () => cfgSeen, wantConnection: () => wantConnection,
                                       setLink: (d, want) => { bleDevice = d; connectionType = d ? 'BLE' : null; wantConnection = want; } });
+            window.sendCommandNowT = c => sendCommandNow(c);
+            window.__updT = () => ({ verNum, boardUpdateState, sendBoardUpdate, cancelBoardUpdate, onOta, OTA_WHY, updText: () => updSay,
+                                     judge: (fw, name) => { devFw = fw; judgeUpdate(name); return updSay; },
+                                     setUpd: o => { devName = 'SignalSweep'; boardChip = o.chip; fwInfo = o.info; devFw = o.fw; capturing = !!o.busy; updWrite = o.write; } });
             window.__signalsweepSelfTest = async function () {
                 const results = {};
                 // Firmware nudge: major.minor only, never for alpha, no fw = old.
