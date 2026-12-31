@@ -16,6 +16,11 @@ All notable changes to SignalSweep are recorded here.
 - **The old version stays until the new one proves itself.** The update goes in the spare
   slot. A cut-off transfer changes nothing. A new version is on trial for 30 s: a crash, a
   freeze or a power cut brings the old one back.
+- **Trap: Android's USB library throws when its send queue is full** (4096 bytes by default)
+  instead of waiting. The first update over a phone's cable died at 86 KB with `IO_ERROR`. The
+  app now asks for a 16 KB queue. Updates from a computer never go through that library.
+- **Trap: a Bluetooth connect that fails halfway has to hang up.** Otherwise every retry gets
+  the same half-open session back and the phone never reconnects.
 - **Signed.** The board checks an ECDSA P-256 signature over the board type, version, size and
   SHA-256 before it erases anything, and the whole file's hash before it switches. Unsigned,
   altered, wrong-board and older files are refused. Behind the PIN, if you set one.

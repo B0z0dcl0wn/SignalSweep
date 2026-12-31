@@ -5955,7 +5955,9 @@
                     setTimeout(reopenUsbQuietly, 1500);
                 }));
 
-                await window.UsbSerial.startReading({ portId });
+                // The plugin's send queue throws when full (4096 by default); an
+                // update keeps up to OTA_WINDOW on the way, plus any small command (selftest).
+                await window.UsbSerial.startReading({ portId, writeBufferSize: OTA_WINDOW * 2 });
                 updateConnectionUI(true, 'USB');
                 offerReceiveOnlyOnCable();
             } catch (err) {

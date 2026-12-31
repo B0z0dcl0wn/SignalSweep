@@ -249,6 +249,39 @@ console.log('[signalsweep self-test] app reads every CMD:CFG field: ok');
         if (!/Connect to your board/.test(updText())) f.push('a refused cable leaves it saying: ' + updText());
         global.UsbSerial = usb; setLink(null, false);
     }
+    // Android's USB library holds 4096 unsent bytes unless told otherwise and
+    // THROWS on more: a real cable update died at 82 KB (OnePlus, 2026-12-31).
+    {
+        const { setLink, reopenUsbQuietly } = global.__lockT(), usb = global.UsbSerial, realFetch = global.fetch;
+        let room = 4096, queued = 0, got = 0, sent = 0;
+        setLink(null, false);
+        global.UsbSerial = { listDevices: async () => ({ devices: [{ vendorId: 0x303A, hasPermission: true, deviceId: 7 }] }),
+            open: async () => ({ portId: 'p' }), setParameters: async () => {}, addListener: async () => ({ remove: async () => {} }),
+            stopReading: async () => {}, close: async () => {}, startReading: async o => { room = o.writeBufferSize || 4096; },
+            write: async ({ data }) => {
+                const n = Buffer.from(data, 'base64').length;
+                if (queued + n > room) throw new Error('IO_ERROR');
+                queued += n;
+                setTimeout(() => {
+                    queued -= n; if (n < 128) return;   // CMD:HOST, sent before the update
+                    sent += n;
+                    const upTo = sent === 50000 ? sent : Math.floor(sent / 4096) * 4096;
+                    if (upTo > got) { got = upTo; onOta({ ota: 'got', n: got }); }
+                    if (got === 50000) onOta({ ota: 'done' });
+                }, 8);
+            } };
+        const realGet = global.document.getElementById;
+        global.document.getElementById = id => id === 'connModal' ? { classList: { remove() {} } } : null;
+        await reopenUsbQuietly();
+        global.document.getElementById = realGet;
+        const send = C.setSend(o => { if (o.ota) setTimeout(() => onOta({ ota: 'ready' }), 0); });
+        global.fetch = async () => ({ ok: true, arrayBuffer: async () => file.buffer.slice(0) });
+        setUpd({ chip: 'c5', info, fw: 'v0.14.1', write: null });
+        await sendBoardUpdate();
+        if (sent !== 50000 || !/restarting/i.test(updText())) f.push('the phone\'s USB queue overflows at ' + sent + ' bytes: ' + updText());
+        setUpd({ chip: 'c5', info, fw: 'v0.14.1' }); global.__updT().dismissFwBar();
+        global.fetch = realFetch; C.setSend(send); setLink(null, false); global.UsbSerial = usb;
+    }
     if (f.length) { console.log('FAIL: Update board:', f.join('; ')); process.exit(1); }
     console.log('[signalsweep self-test] Update board: ok');
 }
