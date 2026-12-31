@@ -2,6 +2,7 @@
 // Copyright (C) 2026 B0z0dcl0wn and the SignalSweep contributors
 
 #include <Arduino.h>
+#include "ota_update.h"
 #include "fw_version.h"
 #include "hardware_manager.h"
 #include "ble_serial.h"
@@ -25,6 +26,7 @@
 #endif
 
 void setup() {
+    otaTrialBegin();   // before anything that can hang
     Serial.begin(115200);
     delay(500);
     Serial.println("\n=================================");
@@ -136,7 +138,9 @@ void loop() {
     // tap back to anymore — one always-on detector). Red flash + warning tone
     // every second while held is the "let go now" signal; releasing early
     // aborts.
+    otaTrialTick();
     if (rebootDue()) {
+        otaTrialKeep();
         Serial.println("[BLE] Identity changed — restarting.");
         Serial.flush();
         ESP.restart();

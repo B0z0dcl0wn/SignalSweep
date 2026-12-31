@@ -35,7 +35,13 @@ def test_coredump_partition():
     assert "coredump" in rows, "no coredump partition"
     assert int(rows["coredump"][3], 16) == 0x600000 and int(rows["coredump"][4], 16) >= 0x10000
     assert int(rows["spiffs"][3], 16) == 0x610000 and int(rows["spiffs"][4], 16) == 0x1F0000
-    assert int(rows["app0"][3], 16) + int(rows["app0"][4], 16) <= 0x600000
+    # Two firmware slots, so an update never overwrites the version that is running.
+    # app0 stays at 0x10000: the flasher, install.py and old boards all write there.
+    slot = {n: (int(rows[n][3], 16), int(rows[n][4], 16)) for n in ("app0", "app1") if n in rows}
+    assert slot == {"app0": (0x10000, 0x2F0000), "app1": (0x300000, 0x300000)}, slot
+    assert (int(rows["nvs"][3], 16), int(rows["nvs"][4], 16)) == (0x9000, 0x5000)
+    for fw in (ROOT / "firmware/.pio/build").glob("*/firmware.bin"):
+        assert fw.stat().st_size <= 0x2F0000, f"{fw} does not fit a slot"
 
 
 def main():
