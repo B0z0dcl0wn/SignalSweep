@@ -5618,7 +5618,11 @@
                 // Runs right after connect(). Android hangs up at once when the
                 // board has forgotten a paired phone, so no locked frame ever
                 // arrives. Losing range takes seconds.
-                if (Date.now() - t0 < 1000 && await boardForgotUs(deviceId)) throw new Error('cancelled: ' + e.message);
+                const forgot = Date.now() - t0 < 1000 && await boardForgotUs(deviceId);
+                // Let go, or every retry gets the same dead session back
+                // ("Already connected") until the board restarts.
+                try { await window.BleClient.disconnect(deviceId); } catch (x) {}
+                if (forgot) throw new Error('cancelled: ' + e.message);
                 throw e;
             }
         }

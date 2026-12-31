@@ -2211,6 +2211,19 @@ console.log('[signalsweep self-test] site survey live capture: ok');
                 ['no board yet', await launch(null, async () => {}), 'false false '],
                 ['owner picks another board meanwhile', await launch('LAST', async () => { cancelReconnect(); }), 'true false LAST,drop LAST']])
                 if (got !== want) lk.push(`launch, ${name}: ${got}, not ${want}`);
+            // Connected but the subscribe fails: the same session keeps failing
+            // ("Already connected") until it is let go. Bench: 2 min offline.
+            {
+                let open = false, bad = true, drops = 0;
+                localStorage.setItem('lastBleDeviceId', 'LAST');
+                global.BleClient = { isBonded: async () => false, getConnectedDevices: async () => open ? [{ deviceId: 'LAST' }] : [], write: async () => {},
+                    connect: async () => { open = true; }, disconnect: async () => { drops++; open = bad = false; },
+                    startNotifications: async () => { if (bad) throw new Error('Setting notification timeout.'); } };
+                setLink(null, true);
+                const first = await global.__lockT().tryReconnect(), second = await global.__lockT().tryReconnect();
+                if (first || !second || drops !== 1) lk.push(`a failed subscribe keeps the dead session: first=${first} second=${second} drops=${drops}`);
+                cancelReconnect(); setLink(null, false);
+            }
             // Paired over the cable, then unplugged: Bluetooth takes over by itself.
             const { pairThisPhone, reopenUsbQuietly, gotPair } = global.__lockT(), C = global.__capT(), usb = global.UsbSerial;
             const send = C.setSend(o => { if (o.raw === 'CMD:PAIR') setTimeout(() => gotPair({ addr: 'CABLE', secs: 120 }), 0); });
