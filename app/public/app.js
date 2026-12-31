@@ -3415,6 +3415,7 @@
         let updOn = false;         // from the tap until it ends; nothing else may be sent meanwhile
         let updSay = '';           // progress or result shown in the bar
         let updRestart = false;    // saved, waiting for the board to come back
+        let updAt = 0;             // when it was saved
         let updGot = 0, updMsg = null, updWake = null, updCancel = false;
         let updName = '';          // the board updSay is about
         let updWant = null;        // { num, ver, said } sent; judged when the board is back
@@ -3486,20 +3487,22 @@
                 }
             } catch (e) { console.error('Board update:', e); why = why || (updMsg && updMsg.why) || 'lost'; }
             updOn = false;
-            updRestart = !!updWant;
+            updRestart = !!updWant; updAt = Date.now();
             capReleaseWake();
             updPaint(updWant ? 'Saved. Your board is restarting...'
                              : (OTA_WHY[why] || OTA_WHY.stopped) + ' Your board is still on ' + from + '.');
             if (updRestart && cable) reopenAfterUpdate();
         }
-        // On the cable a restart is an unplug, and Android forgets the USB
-        // permission with it. Ask once when the board is back, never in a loop.
+        // On the cable a restart can look like an unplug, and Android forgets the
+        // USB permission with it: ask once when the board is back, never in a loop.
+        // Or the link never drops (C5): then nothing says it restarted, so ask it.
         async function reopenAfterUpdate() {
             for (let i = 0; i < 20 && updRestart; i++) {
                 await new Promise(r => setTimeout(r, 1000));
-                if (updRestart && !connectionType && await reopenUsbQuietly(true)) break;
+                if (updRestart && connectionType) sendCommand({ raw: 'CMD:CFG' });
+                else if (updRestart && await reopenUsbQuietly(true)) { if (connectionType) return; break; }
             }
-            if (updRestart && !connectionType) { updRestart = false; updPaint('Saved. Connect to your board again to finish.'); }
+            if (updRestart) { updRestart = false; updPaint('Saved. Connect to your board again to finish.'); }
         }
         function cancelBoardUpdate() { updCancel = true; updPaint('Stopping...'); }
 
@@ -3576,7 +3579,8 @@
         function applyConfigToSettings(cfg) {
             devFw = typeof cfg.fw === 'string' ? cfg.fw : '';
             boardOta = !!cfg.ota; boardChip = cfg.chip || '';
-            judgeUpdate(cfg.ble_name || 'SignalSweep');
+            // Up for longer than since it was saved: not restarted yet.
+            if (!(updRestart && cfg.uptime > (Date.now() - updAt) / 1000 + 2)) judgeUpdate(cfg.ble_name || 'SignalSweep');
             paintVersion();
             if (typeof cfg.uptime === 'number') setTimeout(function () { readPendingLog(cfg.ble_name); }, 1500);
             const nameEl = document.getElementById('cfg-name');
@@ -5957,7 +5961,10 @@
 
                 // The plugin's send queue throws when full (4096 by default); an
                 // update keeps up to OTA_WINDOW on the way, plus any small command (selftest).
-                await window.UsbSerial.startReading({ portId, writeBufferSize: OTA_WINDOW * 2 });
+                // readTimeout: with 0 the library sends GET_STATUS on every empty packet,
+                // and the ESP32 writes its checksum (b6 f4) over bytes 8-9 of whatever
+                // packet is coming in. 14 of 26,000 in one update (OnePlus + C5).
+                await window.UsbSerial.startReading({ portId, writeBufferSize: OTA_WINDOW * 2, readTimeout: 200 });
                 updateConnectionUI(true, 'USB');
                 offerReceiveOnlyOnCable();
             } catch (err) {
@@ -6587,7 +6594,7 @@
                                       setLink: (d, want) => { bleDevice = d; connectionType = d ? 'BLE' : null; wantConnection = want; } });
             window.sendCommandNowT = c => sendCommandNow(c);
             window.__updT = () => ({ verNum, boardUpdateState, sendBoardUpdate, cancelBoardUpdate, dismissFwBar, onOta, OTA_WHY, updText: () => updSay,
-                                     judge: (fw, name) => { devFw = fw; judgeUpdate(name); return updSay; },
+                                     cfg: applyConfigToSettings, judge: (fw, name) => { devFw = fw; judgeUpdate(name); return updSay; },
                                      setUpd: o => { devName = 'SignalSweep'; boardChip = o.chip; fwInfo = o.info; devFw = o.fw; capturing = !!o.busy; updWrite = o.write; } });
             window.__signalsweepSelfTest = async function () {
                 const results = {};

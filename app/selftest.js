@@ -253,11 +253,11 @@ console.log('[signalsweep self-test] app reads every CMD:CFG field: ok');
     // THROWS on more: a real cable update died at 82 KB (OnePlus, 2026-12-31).
     {
         const { setLink, reopenUsbQuietly } = global.__lockT(), usb = global.UsbSerial, realFetch = global.fetch;
-        let room = 4096, queued = 0, got = 0, sent = 0;
+        let room = 4096, queued = 0, got = 0, sent = 0, pokes = true;
         setLink(null, false);
         global.UsbSerial = { listDevices: async () => ({ devices: [{ vendorId: 0x303A, hasPermission: true, deviceId: 7 }] }),
             open: async () => ({ portId: 'p' }), setParameters: async () => {}, addListener: async () => ({ remove: async () => {} }),
-            stopReading: async () => {}, close: async () => {}, startReading: async o => { room = o.writeBufferSize || 4096; },
+            stopReading: async () => {}, close: async () => {}, startReading: async o => { room = o.writeBufferSize || 4096; pokes = !o.readTimeout; },
             write: async ({ data }) => {
                 const n = Buffer.from(data, 'base64').length;
                 if (queued + n > room) throw new Error('IO_ERROR');
@@ -279,6 +279,18 @@ console.log('[signalsweep self-test] app reads every CMD:CFG field: ok');
         setUpd({ chip: 'c5', info, fw: 'v0.14.1', write: null });
         await sendBoardUpdate();
         if (sent !== 50000 || !/restarting/i.test(updText())) f.push('the phone\'s USB queue overflows at ' + sent + ' bytes: ' + updText());
+        // The chip keeps its USB link through a restart, so nothing ever drops:
+        // the app has to ask, and not believe the version from before the restart.
+        let asked = 0; global.__lockT().gotCfg(); C.setSend(o => { if (o.raw === 'CMD:CFG') asked++; });
+        await new Promise(r => setTimeout(r, 1500));
+        if (!asked) f.push('the cable stays up through the restart and the app never asks for the new version');
+        global.__updT().cfg({ ble_name: 'SignalSweep', fw: 'v0.14.1', ota: true, chip: 'c5', uptime: 300 });
+        if (!/restarting/i.test(updText())) f.push('believes the version from before the restart: ' + updText());
+        global.__updT().cfg({ ble_name: 'SignalSweep', fw: 'v0.15.0', ota: true, chip: 'c5', uptime: 1 });
+        if (!/^Both on v0\.15\.0/.test(updText())) f.push('back over a cable that never dropped it says: ' + updText());
+        // With no read time limit the library sends GET_STATUS on every empty packet,
+        // and the ESP32 writes that request's checksum over the data coming in.
+        if (pokes) f.push('the cable is read with no time limit: bytes 8-9 of a packet get overwritten on the board');
         setUpd({ chip: 'c5', info, fw: 'v0.14.1' }); global.__updT().dismissFwBar();
         global.fetch = realFetch; C.setSend(send); setLink(null, false); global.UsbSerial = usb;
     }

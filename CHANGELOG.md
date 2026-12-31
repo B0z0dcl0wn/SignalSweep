@@ -19,6 +19,13 @@ All notable changes to SignalSweep are recorded here.
 - **Trap: Android's USB library throws when its send queue is full** (4096 bytes by default)
   instead of waiting. The first update over a phone's cable died at 86 KB with `IO_ERROR`. The
   app now asks for a 16 KB queue. Updates from a computer never go through that library.
+- **Trap: a USB status request damages data on its way into the ESP32.** Android's USB library
+  sends GET_STATUS whenever it reads an empty packet and has no read time limit. The chip then
+  writes that request's checksum (`b6 f4`) over bytes 8-9 of the packet coming in: 14 packets in
+  one update, each time caught by the file hash. The app now reads with a 200 ms limit, which
+  stops the requests. Any longer command sent over a phone's cable could be hit, not only updates.
+- **Trap: the C5's USB link stays up through a restart.** Nothing drops, so the app asks for the
+  version until the board answers, and ignores an answer from before the restart.
 - **Trap: a Bluetooth connect that fails halfway has to hang up.** Otherwise every retry gets
   the same half-open session back and the phone never reconnects.
 - **Signed.** The board checks an ECDSA P-256 signature over the board type, version, size and
