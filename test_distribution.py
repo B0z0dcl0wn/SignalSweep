@@ -74,8 +74,22 @@ def test_board_updates():
     assert "firmware/keys/" in (ROOT / ".gitignore").read_text(encoding="utf-8")
 
 
+def test_whats_new():
+    """WHATS-NEW.md is the release text, and the app's popup shows its bullets."""
+    head, *rest = [l for l in (ROOT / "WHATS-NEW.md").read_text(encoding="utf-8").splitlines() if l.strip()]
+    assert re.fullmatch(r"# v\d+\.\d+\.\d+", head), f"WHATS-NEW.md starts with '# vX.Y.Z', not {head!r}"
+    assert 1 <= len(rest) <= 12, "WHATS-NEW.md: 1 to 12 bullets"
+    for l in rest:
+        assert l.startswith("- ") and len(l) <= 100, f"one short line per bullet: {l!r}"
+    if os.environ.get("GITHUB_REF_TYPE") == "tag":
+        assert head == "# " + os.environ["GITHUB_REF_NAME"], f"write WHATS-NEW.md for this release first, it says {head!r}"
+    wf = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
+    assert "body_path: WHATS-NEW.md" in wf and "generate_release_notes" not in wf, "the release text is WHATS-NEW.md"
+
+
 def main():
     test_board_updates()
+    test_whats_new()
     builds = {b["chipFamily"]: b for b in MANIFEST["builds"]}
     assert set(install.BOARDS) == {"s3", "c5"}, sorted(install.BOARDS)
     for board, fam in CHIP_FAMILY.items():

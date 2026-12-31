@@ -290,4 +290,4 @@ jobs:
             _site/firmware/*.bin
             _site/manifest.json
             dist-apk/*.apk
-          generate_release_notes: true
+          body_path: WHATS-NEW.md

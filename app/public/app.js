@@ -3361,7 +3361,7 @@
         // APP_VERSION comes from src/main.js (Vite's appVersion()); the board's
         // "fw" from CMD:CFG (firmware/fw_version.py, same format, selftest pins
         // it). A release is exactly vX.Y.Z; anything else is an alpha build.
-        const APP_VERSION = (typeof window !== 'undefined' && window.APP_VERSION) || '';
+        let APP_VERSION = (typeof window !== 'undefined' && window.APP_VERSION) || '';
         const RELEASES_API = 'https://api.github.com/repos/B0z0dcl0wn/SignalSweep/releases/latest';
         const RELEASES_PAGE = 'https://github.com/B0z0dcl0wn/SignalSweep/releases/latest';
         const RELEASES_DL = 'https://github.com/B0z0dcl0wn/SignalSweep/releases/download/';
@@ -3561,19 +3561,63 @@
                 const rel = await r.json();
                 const tag = String(rel.tag_name || '');
                 if (newerRelease(tag, APP_VERSION)) {
-                    out.textContent = tag + ' available. ';
-                    // Straight to the .apk (the release has a dozen firmware
-                    // assets above it), only if it is on this repo's releases.
-                    const apk = (rel.assets || []).map(x => String(x.browser_download_url || ''))
-                        .find(u => u.startsWith(RELEASES_DL) && u.endsWith('.apk'));
-                    const url = apk || RELEASES_PAGE;
-                    const a = document.createElement('a');
-                    a.href = url; a.textContent = 'Download';
-                    a.onclick = e => { e.preventDefault(); openExternal(url); };
-                    out.appendChild(a);
+                    out.textContent = tag + ' is available.';
+                    showAppUpdate(tag, rel);
                 } else out.textContent = 'Up to date (latest is ' + (tag || 'unknown') + ').';
             } catch (e) {
                 out.textContent = 'Could not check: ' + e.message;
+            }
+        }
+
+        let appApk = '', appReady = false, appLoading = false;   // the .apk on offer, downloaded, downloading
+        const appPopupOpen = () => document.getElementById('update-modal').classList.contains('active');
+        function showAppUpdate(tag, rel) {
+            // Only an .apk on this repo's releases; without one, Update opens the page.
+            appApk = (rel.assets || []).map(x => String(x.browser_download_url || ''))
+                .find(u => u.startsWith(RELEASES_DL) && u.endsWith('.apk')) || '';
+            appReady = false;
+            const notes = String(rel.body || '').split('\n').filter(l => /^[-*] /.test(l)).map(l => l.slice(2).replace(/\*\*/g, '').trim());
+            document.getElementById('update-title').textContent = tag + ' is out';
+            document.getElementById('update-notes').replaceChildren(...(notes.length ? notes : ['No notes for this version.']).map(t => {
+                const li = document.createElement('li');
+                li.textContent = t;
+                return li;
+            }));
+            document.getElementById('update-msg').textContent = '';
+            document.getElementById('update-go').hidden = false;
+            document.getElementById('update-modal').classList.add('active');
+        }
+
+        // Update in the popup: download here, then Android's own Install box.
+        async function startAppUpdate() {
+            const msg = document.getElementById('update-msg'), go = document.getElementById('update-go');
+            if (appLoading) return;
+            if (!appApk) { openExternal(RELEASES_PAGE); return; }
+            // Installing closes the app.
+            if (capturing || logSession) { msg.textContent = 'Stop the recording or capture first, then update.'; return; }
+            if (updOn) { msg.textContent = 'Let the board finish updating first.'; return; }
+            let sub = null;
+            appLoading = go.hidden = true;
+            try {
+                if (!appReady) {
+                    msg.textContent = 'Downloading...';
+                    sub = await window.Updater.addListener('progress', p => {
+                        if (!appPopupOpen()) window.Updater.cancel();   // closing the popup stops it
+                        go.hidden = true;
+                        msg.textContent = 'Downloading... ' + p.pct + '%';
+                    });
+                    await window.Updater.download({ url: appApk });
+                    if (!appPopupOpen()) return;
+                    appReady = true;
+                }
+                msg.textContent = 'Tap Install when Android asks, then Open. The first time, Android has you allow SignalSweep to install apps.';
+                await window.Updater.install();
+            } catch (e) {
+                msg.textContent = 'The download didn\'t finish (' + e.message + '). Check your internet connection and try again.';
+                if (appReady) msg.textContent = 'Android couldn\'t open the update: ' + e.message;
+            } finally {
+                if (sub) sub.remove();
+                appLoading = go.hidden = false;
             }
         }
         if (typeof document !== 'undefined' && document.getElementById('ver-check') &&
@@ -6597,6 +6641,7 @@
             window.__lockT = () => ({ checkPhoneAlerts, setPhoneAlerts, setBeepUi, boardNear, setOffScreen: v => { offScreen = v; }, setWant, syncKeepAlive, askNotify, updateConnectionUI, ingestTargets, clearLiveState, setHunt: m => { huntMac = m; }, known: m => !!liveMatches[m], lockPlan, onBoardLocked, pinOk, suggestPin, setPinUi, showTab, connectLastBoard, cancelReconnect, pairThisPhone, reopenUsbQuietly, connectWebBluetooth, friendlyError, setGatt: g => { gattServer = g; }, gotCfg: () => { cfgSeen = true; }, gotPair: p => { lastPair = p; }, currentSetting: () => currentSetting, tryReconnect, cfgSeen: () => cfgSeen, wantConnection: () => wantConnection,
                                       setLink: (d, want) => { bleDevice = d; connectionType = d ? 'BLE' : null; wantConnection = want; } });
             window.sendCommandNowT = c => sendCommandNow(c);
+            window.__appUpdT = () => ({ checkForUpdate, startAppUpdate, setApp: v => { APP_VERSION = v; }, busyWith: b => { capturing = b; } });
             window.__updT = () => ({ verNum, boardUpdateState, sendBoardUpdate, cancelBoardUpdate, dismissFwBar, onOta, OTA_WHY, updText: () => updSay,
                                      cfg: applyConfigToSettings, judge: (fw, name) => { devFw = fw; judgeUpdate(name); return updSay; },
                                      setUpd: o => { devName = 'SignalSweep'; boardChip = o.chip; fwInfo = o.info; devFw = o.fw; capturing = !!o.busy; updWrite = o.write; } });

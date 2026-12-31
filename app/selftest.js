@@ -395,10 +395,10 @@ console.log('[signalsweep self-test] app reads every CMD:CFG field: ok');
     // The other fetch is loadVendors() reading the bundled oui.txt/bt-company.txt.
     const local = [...appSrc.matchAll(/\btext\('([^']*)'\)/g)].map(m => m[1]);
     if (fetches.length !== 4 || !/fetch\(u\)/.test(appSrc) || !/fetch\('fw\/info\.json'\)/.test(appSrc) || !/fetch\('fw\/' \+ boardChip \+ '\.ssu'\)/.test(appSrc) || local.join() !== 'oui.txt,bt-company.txt' ||
-        !/fetch\(RELEASES_API,/.test(body) || calls.length !== 1 ||
+        !/fetch\(RELEASES_API,/.test(body) || calls.length !== 2 || !/__appUpdT = \(\) => \(\{ checkForUpdate,/.test(appSrc) ||
         !/RELEASES_API = 'https:\/\/api\.github\.com\/repos\/B0z0dcl0wn\/SignalSweep\/releases\/latest';/.test(appSrc)) {
         console.log('FAIL: app.js fetches only the bundled vendor lists, the bundled fw/ files and fetch(RELEASES_API) inside checkForUpdate(), ' +
-                    'called from nowhere in app.js (only the Settings button)');
+                    'called from nowhere in app.js but the selftest hook (only the Settings button)');
         process.exit(1);
     }
     // ...and nothing outside app.js calls it either (it lands on window).
@@ -411,6 +411,54 @@ console.log('[signalsweep self-test] app reads every CMD:CFG field: ok');
     }
 }
 console.log('[signalsweep self-test] app/firmware version format + update-check opsec: ok');
+
+// The update popup: what's new, Update or Skip, download inside the app.
+{
+    const f = [], els = {}, realGet = global.document.getElementById, realNew = global.document.createElement, realFetch = global.fetch, U = global.Updater;
+    const el = () => { const c = new Set(); return { textContent: '', hidden: false, kids: [], replaceChildren(...k) { this.kids = k; },
+        classList: { add: x => c.add(x), remove: x => c.delete(x), contains: x => c.has(x) } }; };
+    global.document.getElementById = id => (els[id] = els[id] || el());
+    global.document.createElement = () => el();
+    const { checkForUpdate, startAppUpdate, setApp, busyWith } = global.__appUpdT();
+    const DL = 'https://github.com/B0z0dcl0wn/SignalSweep/releases/download/v0.15.0/';
+    let rel = { tag_name: 'v0.15.0', body: '# v0.15.0\n\n- **One** tap\r\n- <img src=x onerror=1>\nprose\n\n**Full Changelog**: x', assets: [{ browser_download_url: DL + 'a.bin' }, { browser_download_url: DL + 'S.apk' }] };
+    global.fetch = async () => ({ ok: true, json: async () => rel });
+    const open = () => els['update-modal'].classList.contains('active'), lines = () => els['update-notes'].kids.map(k => k.textContent);
+    let log = [], say = null, fail = false, during = () => {};
+    global.Updater = { addListener: async (n, cb) => { say = cb; return { remove: async () => log.push('unlisten') }; },
+        download: async o => { log.push(o.url); say({ pct: 40 }); during(); say({ pct: 41 }); if (fail || log.includes('cancel')) throw new Error('stopped'); },
+        cancel: async () => { log.push('cancel'); }, install: async () => { log.push('install'); } };
+    setApp('v0.15.0'); await checkForUpdate();
+    if (els['update-modal'] && open()) f.push('pops up when there is nothing newer');
+    setApp('v0.14.1'); await checkForUpdate();
+    if (!open()) f.push('no popup for a newer version');
+    else {
+        if (!/v0\.15\.0/.test(els['update-title'].textContent)) f.push('the popup does not name the version');
+        if (lines().join('|') !== 'One tap|<img src=x onerror=1>') f.push('what\'s new shows: ' + lines().join('|'));
+        if (log.length) f.push('downloads before Update is tapped');
+        busyWith(true); await startAppUpdate();
+        if (log.length || !/recording or capture/i.test(els['update-msg'].textContent)) f.push('installing would kill a running recording');
+        busyWith(false);
+        during = () => { if (!/40%/.test(els['update-msg'].textContent) || !els['update-go'].hidden) f.push('no progress shown, or Update can be tapped twice'); };
+        await startAppUpdate();
+        if (log.join() !== DL + 'S.apk,install,unlisten') f.push('Update did: ' + log.join());
+        log = []; during = () => {}; await startAppUpdate();
+        if (log.join() !== 'install') f.push('a dismissed Install box means downloading again: ' + log.join());
+        await checkForUpdate(); log = []; fail = true; await startAppUpdate();
+        if (log.includes('install') || !/try again/i.test(els['update-msg'].textContent) || els['update-go'].hidden) f.push('a failed download: ' + log.join() + ' ' + els['update-msg'].textContent);
+        fail = false; log = []; during = () => els['update-modal'].classList.remove('active'); await startAppUpdate();
+        if (!log.includes('cancel') || log.includes('install')) f.push('closing the popup does not stop the download: ' + log.join());
+        rel = { tag_name: 'v0.16.0', body: '**Full Changelog**: x', assets: [] }; await checkForUpdate();
+        if (lines().length !== 1 || !lines()[0]) f.push('a release without notes shows an empty list');
+    }
+    global.fetch = realFetch; global.Updater = U; global.document.getElementById = realGet; global.document.createElement = realNew;
+    const java = readFileSync(new URL('./android/app/src/main/java/com/signalsweep/app/Updater.java', import.meta.url), 'utf8');
+    if ((java.match(/openConnection/g) || []).length !== 1 || !/FROM = "https:\/\/github\.com\/B0z0dcl0wn\/SignalSweep\/releases\/download\/"/.test(java) || !/startsWith\(FROM\)/.test(java)) f.push('Updater.java may fetch only this repo\'s releases');
+    if (!/"User-Agent", "SignalSweep"/.test(java)) f.push('the download tells GitHub the phone model');
+    if ((appSrc.match(/Updater\.download/g) || []).length !== 1 || (appSrc.match(/\bstartAppUpdate\b/g) || []).length !== 2) f.push('only the Update button may start the download');
+    if (f.length) { console.log('FAIL: app update popup:', f.join('; ')); process.exit(1); }
+    console.log('[signalsweep self-test] app update popup: ok');
+}
 
 // `crash` is built with crashReportToJson(doc["crash"].to<JsonObject>()), not
 // a plain `doc["crash"] =`, so the generic CMD:CFG-unread scan above never

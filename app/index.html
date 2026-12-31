@@ -1692,6 +1692,19 @@
         </div>
     </div>
 
+    <!-- A newer app version: what's new, then download and install -->
+    <div class="modal-overlay" id="update-modal">
+        <div class="modal-card">
+            <button class="modal-close-btn" aria-label="Close" onclick="this.closest('.modal-overlay').classList.remove('active')">&times;</button>
+            <div class="modal-header"><h2 id="update-title"></h2></div>
+            <strong>What's new</strong>
+            <ul id="update-notes" style="margin:0.5rem 0 1rem;padding-left:1.2rem;line-height:1.5"></ul>
+            <p class="set-note" id="update-msg" role="status" style="margin-bottom:1rem"></p>
+            <div class="modal-actions"><button class="ctrl-btn on" id="update-go" onclick="startAppUpdate()">Update</button>
+                <button class="ctrl-btn" id="update-skip" onclick="this.closest('.modal-overlay').classList.remove('active')">Skip</button></div>
+        </div>
+    </div>
+
     <!-- Old PIN store: one-time convert -->
     <div class="modal-overlay" id="pin-gate-modal">
         <div class="modal-card">

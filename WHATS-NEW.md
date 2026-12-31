@@ -1,0 +1,9 @@
+# v0.15.0
+
+- Update your board from the app, over Bluetooth or a USB cable
+- See what's new, then update the app without leaving it
+- Lock your board with a PIN, so only your phones can connect
+- Stays connected with the phone in your pocket
+- Alerts on your phone: cameras, drones, trackers and more
+- Fewer false alarms from tags near their owner and busy routers
+- Boards need one last update at flash.signalsweep.net first. Leave Erase unticked.

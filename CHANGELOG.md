@@ -4,6 +4,19 @@ All notable changes to SignalSweep are recorded here.
 
 ## [Unreleased]
 
+### Added -- Update the app from the app (Android)
+
+- **Why:** Check for updates found a new version, then left you in the browser to download the
+  file, find it and get past the warnings. Now a popup shows what's new, with **Update** and
+  **Skip**. Update downloads inside the app and opens Android's Install box. Open the new
+  version, connect, and it offers the matching board update.
+- **Still never by itself.** The check runs only when you tap it, and the download only when you
+  tap Update. It fetches only from this repo's releases and doesn't name your phone model.
+  Android refuses any file not signed with our key.
+- **Needs one new Android permission**, to open the Install box. Android asks you to allow it once.
+- **What's new is `WHATS-NEW.md`.** It is the text of the GitHub release, and a tag whose name is
+  not its heading fails the release build.
+
 ### Added -- Update your board from the app (Android)
 
 - **Why:** updating took two trips: the app on the phone, then the board on a computer.
