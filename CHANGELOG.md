@@ -4,6 +4,34 @@ All notable changes to SignalSweep are recorded here.
 
 ## [Unreleased]
 
+### Added -- Update your board from the app (Android)
+
+- **Why:** updating took two trips: the app on the phone, then the board on a computer.
+  Now the app carries the matching firmware for both boards. Update the app, connect,
+  tap **Update board**. Works over Bluetooth or a USB cable. It never starts by itself and
+  adds no internet request.
+- **One last website update first.** Boards need a second firmware slot, which only the
+  web flasher can add. Leave **Erase** unticked and your settings, rules and log stay.
+  The app says so when it meets an older board.
+- **The old version stays until the new one proves itself.** The update goes in the spare
+  slot. A cut-off transfer changes nothing. A new version is on trial for 30 s: a crash, a
+  freeze or a power cut brings the old one back.
+- **Signed.** The board checks an ECDSA P-256 signature over the board type, version, size and
+  SHA-256 before it erases anything, and the whole file's hash before it switches. Unsigned,
+  altered, wrong-board and older files are refused. Behind the PIN, if you set one.
+- **Wire:** `{"ota":"<base64 head>"}`, then raw bytes on that same link, at most 8192
+  unconfirmed. The board answers `ready`, `got` (every 4096 saved), `done`, `no` or `fail`.
+  `CMD:CFG` gains `ota` and `chip`.
+- **Traps found on the bench:**
+  - A cable sender that waits for nothing loses 2-4%: USB drops bytes when the queue is full.
+  - Any byte used to restart the 5 s "sender is gone" clock, so a reopened app's keepalive held
+    a cut-off board deaf. The clock now runs per whole 4096-byte block.
+  - A `got` can sit in the USB transmit buffer until the next line pushes it out, and both sides
+    waited forever. The board repeats itself every 0.5 s of quiet.
+  - The Arduino core accepts a new version before `setup()` unless `verifyRollbackLater()` says no,
+    and the S3 has no loop watchdog, so a freeze needs its own 60 s timer.
+- `app0` shrinks from 5.9 MB to 2.9 MB (the C5 firmware is 1.7 MB). Nothing else moves.
+
 ### Added -- Phone alerts (Android)
 
 - **Why:** a muted, lights-off board in a bag should still reach you. Settings >

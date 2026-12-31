@@ -149,7 +149,7 @@ Mute any category you don't care about. It's still detected and listed, just qui
 | **Storage** | microSD for session logs and packet captures, plus an alert log on the board itself |
 | **Power** | USB-C: a phone, a car port or any battery bank |
 | **App** | Android (APK), or Chrome / Edge on a desktop |
-| **Firmware** | Open source, GPL-3.0. Flashed and updated from a browser tab |
+| **Firmware** | Open source, GPL-3.0. Flashed from a browser tab, updated from there or from the Android app |
 
 ## What it won't do
 

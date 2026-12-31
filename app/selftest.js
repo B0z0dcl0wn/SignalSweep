@@ -1467,6 +1467,7 @@ if (/CMD:CRASH/.test(crashScan)) crFail.push('CMD:CRASH exists outside #ifdef SW
 const pioIni = readFileSync(new URL('../firmware/platformio.ini', import.meta.url), 'utf8');
 if (/SWEEP_BAT_LOG/.test(pioIni)) crFail.push('platformio.ini sets SWEEP_BAT_LOG -- the bench battery log would ship');
 if (/SWEEP_CRASH_TEST/.test(pioIni)) crFail.push('platformio.ini sets SWEEP_CRASH_TEST -- the crash hook would ship');
+if (/SWEEP_TRIAL_(CRASH|HANG)/.test(pioIni)) crFail.push("platformio.ini sets SWEEP_TRIAL_* -- every update would roll back");
 if (!/crashBreadcrumbTick\(/.test(wwSrc)) crFail.push('the 1 Hz task never updates the breadcrumb');
 // The C5's one saved frame lands in panic_abort on an abort() (bt.c:562 is one),
 // so the panic message is the only thing naming the cause there. IDF 5 only.
