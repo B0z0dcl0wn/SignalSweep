@@ -287,7 +287,13 @@ console.log('[signalsweep self-test] app reads every CMD:CFG field: ok');
         global.__updT().cfg({ ble_name: 'SignalSweep', fw: 'v0.14.1', ota: true, chip: 'c5', uptime: 300 });
         if (!/restarting/i.test(updText())) f.push('believes the version from before the restart: ' + updText());
         global.__updT().cfg({ ble_name: 'SignalSweep', fw: 'v0.15.0', ota: true, chip: 'c5', uptime: 1 });
-        if (!/^Both on v0\.15\.0/.test(updText())) f.push('back over a cable that never dropped it says: ' + updText());
+        // On trial for 30 s: unplugged in that time, the board goes back (user, 2026-12-31).
+        if (!/Keep it powered/.test(updText())) f.push('says it is done while the board can still go back: ' + updText());
+        asked = 0; global.__updT().cfg({ ble_name: 'SignalSweep', fw: 'v0.15.0', ota: true, chip: 'c5', uptime: 31 });
+        await new Promise(r => setTimeout(r, 1300));
+        if (!asked) f.push('never looks again when the trial is over');
+        global.__updT().cfg({ ble_name: 'SignalSweep', fw: 'v0.15.0', ota: true, chip: 'c5', uptime: 32 });
+        if (!/^Both on v0\.15\.0/.test(updText())) f.push('after the trial it says: ' + updText());
         // With no read time limit the library sends GET_STATUS on every empty packet,
         // and the ESP32 writes that request's checksum over the data coming in.
         if (pokes) f.push('the cable is read with no time limit: bytes 8-9 of a packet get overwritten on the board');

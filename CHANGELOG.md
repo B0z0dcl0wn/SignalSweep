@@ -26,6 +26,9 @@ All notable changes to SignalSweep are recorded here.
   stops the requests. Any longer command sent over a phone's cable could be hit, not only updates.
 - **Trap: the C5's USB link stays up through a restart.** Nothing drops, so the app asks for the
   version until the board answers, and ignores an answer from before the restart.
+- **"Both on" waits for the trial.** On a cable the phone powers the board, so unplugging right
+  after the restart is a power cut and the old version comes back. The app now says "Keep it
+  powered for 30 seconds" until the board has kept the new version.
 - **Trap: a Bluetooth connect that fails halfway has to hang up.** Otherwise every retry gets
   the same half-open session back and the phone never reconnects.
 - **Signed.** The board checks an ECDSA P-256 signature over the board type, version, size and

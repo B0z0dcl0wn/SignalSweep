@@ -3508,12 +3508,16 @@
 
         // Back after the restart: did the new version stay? Kept until another
         // board answers, because a bad version can start and still roll back.
-        function judgeUpdate(name) {
+        const TRIAL_S = 32;   // the board keeps a new version after 30 s; losing power before that brings the old one back
+        function judgeUpdate(name, uptime) {
             updRestart = false;
             if (name !== updName) { updSay = ''; updWant = null; return; }
             if (!updWant) return;
-            const say = verNum(devFw) >= updWant.num ? 'Both on ' + updWant.ver + '.'
-                : 'The update didn\'t start properly, so your board went back to ' + devFw + '.';
+            const up = verNum(devFw) >= updWant.num, trial = up && uptime < TRIAL_S;
+            const say = trial ? 'Your board is testing ' + updWant.ver + '. Keep it powered for 30 seconds.'
+                : up ? 'Both on ' + updWant.ver + '.'
+                : 'The new version didn\'t get through its first 30 seconds, so your board went back to ' + devFw + '. Keep it powered and try again.';
+            if (trial) setTimeout(() => { if (connectionType) sendCommand({ raw: 'CMD:CFG' }); }, (TRIAL_S - uptime) * 1000);
             if (say === updWant.said) return;   // every settings reply lands here; OK must stick
             updWant.said = updSay = say;
             fwBarDismissed = false;
@@ -3580,7 +3584,7 @@
             devFw = typeof cfg.fw === 'string' ? cfg.fw : '';
             boardOta = !!cfg.ota; boardChip = cfg.chip || '';
             // Up for longer than since it was saved: not restarted yet.
-            if (!(updRestart && cfg.uptime > (Date.now() - updAt) / 1000 + 2)) judgeUpdate(cfg.ble_name || 'SignalSweep');
+            if (!(updRestart && cfg.uptime > (Date.now() - updAt) / 1000 + 2)) judgeUpdate(cfg.ble_name || 'SignalSweep', cfg.uptime);
             paintVersion();
             if (typeof cfg.uptime === 'number') setTimeout(function () { readPendingLog(cfg.ble_name); }, 1500);
             const nameEl = document.getElementById('cfg-name');
