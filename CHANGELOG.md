@@ -4,6 +4,8 @@ All notable changes to SignalSweep are recorded here.
 
 ## [Unreleased]
 
+## [0.15.0] — 2026-12-31 — In your pocket
+
 ### Added -- Update the app from the app (Android)
 
 - **Why:** Check for updates found a new version, then left you in the browser to download the
@@ -25,7 +27,8 @@ All notable changes to SignalSweep are recorded here.
   tap **Update board**. Works over Bluetooth or a USB cable. It never starts by itself and
   adds no internet request.
 - **One last website update first.** Boards need a second firmware slot, which only the
-  web flasher can add. Leave **Erase** unticked and your settings, rules and log stay.
+  web flasher can add. Leave **Erase** unticked and your settings and log stay. Rules you
+  edited yourself are replaced this once (see the signatures entry below), so copy them first.
   The app says so when it meets an older board.
 - **The old version stays until the new one proves itself.** The update goes in the spare
   slot. A lost connection stops the update and changes nothing; reconnect and try again. A new version is on trial for 30 s: a crash, a

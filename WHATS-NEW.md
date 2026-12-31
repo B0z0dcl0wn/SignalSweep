@@ -7,3 +7,4 @@
 - Alerts on your phone: cameras, drones, trackers and more
 - Fewer false alarms from tags near their owner and busy routers
 - Boards need one last update at flash.signalsweep.net first. Leave Erase unticked.
+- Wrote your own detection rules? Save a copy first. This update replaces them.
