@@ -11,7 +11,8 @@ All notable changes to SignalSweep are recorded here.
   **Skip**. Update downloads inside the app and opens Android's Install box. Open the new
   version, connect, and it offers the matching board update.
 - **Still never by itself.** The check runs only when you tap it, and the download only when you
-  tap Update. It fetches only from this repo's releases and doesn't name your phone model.
+  tap Update. The download comes only from this repo's releases and doesn't name your phone
+  model. The check does, like any web page you open.
   Android refuses any file not signed with our key.
 - **Needs one new Android permission**, to open the Install box. Android asks you to allow it once.
 - **What's new is `WHATS-NEW.md`.** It is the text of the GitHub release, and a tag whose name is
