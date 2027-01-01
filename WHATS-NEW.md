@@ -2,6 +2,7 @@
 
 - Update your board from the app, over Bluetooth or a USB cable
 - See what's new, then update the app without leaving it
+- Faster alerts from body cams and other devices that used to show up late
 - Lock your board with a PIN, so only your phones can connect
 - Stays connected with the phone in your pocket
 - Alerts on your phone: cameras, drones, trackers and more

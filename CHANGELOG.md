@@ -6,6 +6,25 @@ All notable changes to SignalSweep are recorded here.
 
 ## [0.15.0] — 2026-12-31 — In your pocket
 
+### Fixed -- Body cams and others alerted late, or after they had gone
+
+- **Field symptom:** an Axon body cam took 15-30 s to alert from a parked car, and was often
+  missed at speed.
+- **Cause:** we ask each device for its scan response, which is where many names live. For a
+  device that offers one, NimBLE hides the advert it already has until the response arrives, and
+  all our matching waits with it. When the response got lost, the C5 waited 10.24 s and started
+  over on every new advert; the S3 waited for its 30 s scan round to end.
+- **Fix:** the C5 waits 100 ms (`setScanResponseTimeout`; 0 would mean for ever), and the S3 scans
+  in 1 s rounds (`BLE_SCAN_ROUND_S`). Names from scan responses still arrive.
+- **Bench**, a look-alike cam that never answers, old against new: one advert a second, 29 s
+  (C5) and 27 s (S3), now about 1 s, at worst 7 s when the radio missed the adverts themselves.
+  Ten a second: the old alert came only after the cam had stopped; now 0.4-1.8 s.
+- **Trap: 1 s rounds fool a 1 Hz safety net.** Between rounds the S3 is idle for 4-26 ms while it
+  delivers held devices. A round takes 1.007 s, so `bleScanTick()` drifted into that gap twice in a
+  row and restarted a healthy scan (`scan_restarts` 2 in 5 minutes), clearing results the host was
+  still reading. It now steps in only when no round has ended for 2.5 s.
+- Not proven: how often responses get lost on the road, so how much of the field delay this was.
+
 ### Added -- Update the app from the app (Android)
 
 - **Why:** Check for updates found a new version, then left you in the browser to download the

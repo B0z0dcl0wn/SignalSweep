@@ -3510,6 +3510,10 @@ void startWatchersWatch() {
 #endif
     pScan->setActiveScan(true);
 #if CONFIG_IDF_TARGET_ESP32C5
+    // A scannable advert waits for its scan response, 10.24 s by default and
+    // restarted by every new advert: a body cam whose responses got lost
+    // alerted after 29 s, or only once it had left. Never 0 (waits for ever).
+    pScan->setScanResponseTimeout(100);
     // Bench-measured on the C5 (experiment rounds 3-4): 25 ms slices every 50 ms
     // hear a 2 s AirTag as evenly as the S3 does at 50/100; 40/100 left 3x the
     // silent stretches, 60%+ duty starved Wi-Fi.
