@@ -70,9 +70,11 @@ static uint8_t bleScanIdleTicks = 0;
 static volatile uint32_t bleScanRestarts = 0;
 uint32_t getBleScanRestarts() { return bleScanRestarts; }
 #if !CONFIG_IDF_TARGET_ESP32C5
-#define BLE_SCAN_ROUND_S 30
+#define BLE_SCAN_ROUND_S 1   // also how long a lost scan response can hide a device
 
+static volatile uint32_t bleScanRoundMs = 0;   // when the last round ended
 static void onScanRoundEnd(NimBLEScanResults) {
+    bleScanRoundMs = millis();
     // Also called by stop() on the caller's task; bleScanWanted is false then.
     if (bleScanWanted) NimBLEDevice::getScan()->start(BLE_SCAN_ROUND_S, onScanRoundEnd, true);
 }
@@ -107,7 +109,7 @@ void bleScanStop() {
 // restart that failed from the callback; a C5 continuous scan that died --
 // one went BLE-deaf for a whole drive after a capture, 2026-12-04, never
 // reproduced) leaves the board deaf with nothing to say so. Two idle seconds
-// in a row (an S3 round boundary is microseconds) restart it from here, where
+// in a row restart it from here, where
 // it is not scanning. Counted (CMD:CFG `scan_restarts`) and printed over USB
 // so a field drive shows whether it ever fires.
 // A new pairing stops the C5's scan by design; restart it, but keep it out of
@@ -117,6 +119,12 @@ void bleScanExpectStop() { bleScanExpect = 10; }
 
 void bleScanTick() {
     if (bleScanExpect > 0) bleScanExpect--;
+#if !CONFIG_IDF_TARGET_ESP32C5
+    // Between two rounds the S3 is idle for up to 26 ms while held devices are
+    // delivered. Rounds last 1.007 s, so this 1 Hz tick drifts into that gap
+    // twice in a row and would restart a healthy scan under the host's feet.
+    if (millis() - bleScanRoundMs < 2500) { bleScanIdleTicks = 0; return; }
+#endif
     if (!bleScanWanted || NimBLEDevice::getScan()->isScanning()) { bleScanIdleTicks = 0; return; }
     if (++bleScanIdleTicks >= 2) {
         if (bleScanExpect > 0) bleScanExpect = 0;

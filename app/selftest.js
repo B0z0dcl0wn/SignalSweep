@@ -412,6 +412,25 @@ console.log('[signalsweep self-test] app reads every CMD:CFG field: ok');
 }
 console.log('[signalsweep self-test] app/firmware version format + update-check opsec: ok');
 
+// A lost scan response must not hide an advert the radio already heard: NimBLE
+// holds it 10 s and restarts that on every advert (C5), or to the round's end (S3).
+{
+    const w = readFileSync(new URL('../firmware/src/mode_watchers_watch.cpp', import.meta.url), 'utf8');
+    const m = readFileSync(new URL('../firmware/src/mode_manager.cpp', import.meta.url), 'utf8');
+    const ms = +(w.match(/setActiveScan\(true\);\s*#if CONFIG_IDF_TARGET_ESP32C5[^#]*pScan->setScanResponseTimeout\((\d+)\);/) || [])[1];
+    const round = +(m.match(/#define BLE_SCAN_ROUND_S (\d+)/) || [])[1];
+    if (!(ms > 0 && ms <= 100) || round !== 1) {
+        console.log('FAIL: a lost scan response hides a device: C5 setScanResponseTimeout must be 1-100 ms (0 = for ever), S3 BLE_SCAN_ROUND_S must be 1; got ' + ms + ', ' + round);
+        process.exit(1);
+    }
+    // 1 s rounds drift past the 1 Hz safety net, which then sees two gaps in a row.
+    if (!/onScanRoundEnd\(NimBLEScanResults\) \{\s*bleScanRoundMs = millis\(\);/.test(m) || !/void bleScanTick\(\) \{[\s\S]{0,500}?millis\(\) - bleScanRoundMs < 2500/.test(m)) {
+        console.log('FAIL: bleScanTick() would restart a healthy S3 scan between two rounds (use-after-free risk)');
+        process.exit(1);
+    }
+    console.log('[signalsweep self-test] BLE scan-response wait: ok');
+}
+
 // The update popup: what's new, Update or Skip, download inside the app.
 {
     const f = [], els = {}, realGet = global.document.getElementById, realNew = global.document.createElement, realFetch = global.fetch, U = global.Updater;
