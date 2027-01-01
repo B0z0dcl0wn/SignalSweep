@@ -12,7 +12,8 @@ matching right now, not a logbook.
 - 📷 **ALPR / camera** — two long beeps
 - 🎥 **Body cam** — long-short-short
 - 🛸 **Drone (Remote ID)** — rising trill
-- 📍 **Tracker** — fast ticking
+- 📍 **Tracker** — fast ticking (off until you turn it on)
+- 🔁 **Following you** — three rising pairs, when a tracker has moved with you for 15 minutes
 
 This monorepo holds both halves:
 
@@ -70,7 +71,23 @@ The Android app is **sideload-only** — there is no Play Store listing. It is
 signed with a stable release key, so updates install over the top and keep your
 data. The first time you move from a self-built APK to a released one, Android
 will refuse the upgrade because the signing keys differ; uninstall first, which
-does destroy the encrypted pin store if you have one.
+does delete the pins, finds and labels saved on the phone.
+
+### Updating
+
+The web flasher always works. From v0.15.0 on, the Android app can do it too:
+**Settings → Check for updates** updates the app, and **Update board** sends the
+board the firmware that came inside it, over Bluetooth or a USB cable. The app
+checks only when you tap.
+
+- A board from before v0.15.0 needs one last trip to the web flasher, which adds
+  the second firmware slot. Leave **Erase** unticked. Settings stay; signature
+  rules you edited are replaced this once, so copy them first.
+- The board refuses anything not signed with the release key, built for the other
+  board, or older than what it runs.
+- The old version stays in the other slot. A dropped connection changes nothing,
+  and a new version that crashes, freezes or loses power in its first 30 seconds
+  is rolled back.
 
 For the buzzer, the LED and the external antenna, see
 [`firmware/WIRING.md`](../firmware/WIRING.md). Building from source is documented
@@ -114,6 +131,7 @@ mode that matters is *it quietly recorded where you have been*.
   entirely, because a counter-surveillance tool that broadcasts `SignalSweep` to
   every scanner in range — including the hardware it is hunting — is doing the
   opposite of its job. It keeps scanning, matching and beeping while quiet.
+- **It can be locked to your phones.** See [Board PIN](#board-pin).
 
 ### Legality
 
@@ -155,6 +173,26 @@ factory reset.
 **Over a USB cable nothing is severed** — only the radio goes quiet, and the
 same Settings control puts it back on the air. The drop-the-connection warning
 applies to Bluetooth only.
+
+### Board PIN
+
+Without a PIN, anyone nearby with the app can connect, read the list and change
+settings. **Settings → Board PIN** sets six digits, and from then on the board
+only talks over Bluetooth to phones that paired with them (up to three). A paired
+phone reconnects without asking.
+
+A new phone can pair for two minutes after you first set the PIN, or after you
+open that window from a paired phone or a USB cable. Five wrong tries close it.
+**The USB cable is never locked**, so a forgotten PIN can't shut you out, and
+anyone holding the board and a cable can get in too.
+
+### Phone alerts and the pocket link (Android)
+
+The app stays connected with the screen off and reconnects when you come back in
+range. Android shows a notification while it does. **Settings → Alerts → Phone
+alerts** (off by default) passes the board's alerts on as notifications while the
+app is off screen: what kind, its name, and how close. Never an address or a
+location. It also tells you when the board has been out of reach for a minute.
 
 ### Driving it from the phone over USB
 
@@ -231,7 +269,7 @@ CMD:HOST           app keepalive on the cable (every 2 s); the first one chirps
 CMD:HOST:BYE       app is closing the port; chirps
 ```
 
-JSON settings include `{"beep_mask":N}` (one bit per alert category, 0x1F =
+JSON settings include `{"beep_mask":N}` (one bit per alert category, 0x3F =
 all), `{"led":0..4}` (lights off / one LED / bar at Low / bar at High / bar at
 the current brightness) and `{"bri":0..2}` (brightness Low / Med / High, for
 every lights setting). All three survive a power cycle. The reported `led` is

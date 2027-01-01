@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/img/banner.png" alt="SignalSweep: the app's Sweep, Survey and Settings tabs on a phone, a drone, a Flock probe and trackers in the live list">
+  <img src="docs/img/banner.png" alt="The SignalSweep app on three phones: the live list, a drone and its pilot on the map, and hunting a tracker">
 </p>
 
 <p align="center">
@@ -15,17 +15,18 @@
 </p>
 
 <p align="center">
-  <img src="docs/img/hero-render.jpg" width="600" alt="Render of a SignalSweep in its black 3D-printed case standing on end on a wooden table, antenna up, LED bar lit cyan"><br>
-  <sub><b>Hardware</b> you carry · <b>open firmware</b> you flash from a browser · an <b>app</b> if you want one. It beeps without it.<br><i>Render from the production CAD; photos once the first batch is built.</i></sub>
+  <img src="docs/img/hero.jpg" width="600" alt="A SignalSweep standing on a table: black 3D-printed case, stubby antenna on top, USB-C cable in the side, LED bar lit in rainbow colors"><br>
+  <sub><b>Hardware</b> you carry · <b>open firmware</b> you flash from a browser · an <b>app</b> if you want one. It beeps without it.<br><i>A real one. Lights set to rainbow, because it can.</i></sub>
 </p>
 
 > **But wait, there's more.** It decodes the drone **and where the pilot is
 > standing**. It hunts a tracker by ear, beeping faster as you close in. It
 > catches a fake-AirTag spam storm and **stops crying wolf**. It notices a
 > tracker **riding along with you**, without ever knowing where you are. It names your
-> neighbour's pwnagotchi. And when you want it quiet, it stops advertising
+> neighbour's pwnagotchi. Mute it in a bag and **your phone taps you on the
+> shoulder** instead. And when you want it quiet, it stops advertising
 > entirely, so the gear it's hunting can't hunt it back. One small board,
-> flashed from a browser tab. No app store, no account, no cloud.
+> flashed from a browser tab, updated from your phone. No app store, no account, no cloud.
 
 ---
 
@@ -36,16 +37,17 @@
 | **What** | Assembled, flashed and tested, in a 3D-printed case. Plug in USB and go. | Every part plus the printed case. You put it together. | Bring a bare XIAO ESP32-C5. Flash it from your browser. |
 | **Inside** | XIAO ESP32-C5, dual-band external antenna, buzzer, LED bar, microSD reader | Same parts, loose | Just the board. Add parts as you go |
 | **Price** | $75 | $40 | About $13 for the board |
-| **Status** | **[On sale now](https://signalsweep.net)** | Sold out, **[get on the list](https://signalsweep.net/#reserve)** | **[Available now](#build-your-own)** |
+| **Get it** | **[signalsweep.net](https://signalsweep.net)** | **[signalsweep.net](https://signalsweep.net)**. Needs soldering: [read the steps first](https://signalsweep.net/assemble) | **[Start here](#build-your-own)** |
 
-Built units are on sale now at **[signalsweep.net](https://signalsweep.net)**. Kits are sold out; join the list for the next batch. US only for now.
+Small batches, built by hand. If one is sold out, the store takes your email and
+tells you when the next batch lands. US only for now. No USB-C cable in the box.
 
 ## The app
 
 <p align="center">
-  <img src="docs/img/strip.png" alt="The SignalSweep app: live scope, hunting a tracker, a drone and its pilot on the map, and the alert settings">
+  <img src="docs/img/strip.png" alt="The SignalSweep app: a sound per kind of device, the Capture tab, the update popup, and the prompt to set a PIN">
 </p>
-<p align="center"><sub>Live scope · Hunt by ear · Drone + pilot · A sound per threat</sub></p>
+<p align="center"><sub>A sound per threat · Capture the raw air · Update from your phone · Lock it with a PIN<br><i>The real app, v0.15.0, showing sample data.</i></sub></p>
 
 One app, two ways to run it:
 
@@ -54,12 +56,25 @@ One app, two ways to run it:
   on a laptop or desktop and connect over Bluetooth or a USB cable.
 - **On Android.** The same app as an APK, over Bluetooth or a USB cable. Grab
   it from [Releases](https://github.com/B0z0dcl0wn/SignalSweep/releases/latest)
-  or let `install.py` put it on the phone.
-  To update the app, tap **Check for updates** in Settings.
-  It updates the board too: tap **Update board** and stay close. That needs a steady
-  connection. If it drops, the board keeps its old version and you try again.
+  or let `install.py` put it on the phone. Only this version gets
+  [phone alerts, the pocket link and updates](#what-the-android-app-adds).
 
-And you don't need either one: the board beeps on its own.
+There's no iPhone app. And you don't need either one: the board beeps on its own.
+
+### What the Android app adds
+
+- **Stays connected in your pocket.** Screen off, phone away, still linked. Walk
+  out of range and back, and it reconnects by itself.
+- **Taps you on the shoulder.** Phone alerts turn the board's beeps into
+  notifications, even with the board muted in a bag. Leave SignalSweep behind and
+  your phone tells you that too. Off until you turn it on (Settings › Alerts).
+- **Updates both halves.** Tap **Check for updates** in Settings, see what's new,
+  and update the app. Connect, tap **Update board**, and the app sends the board its
+  new firmware over Bluetooth or a cable. Nothing checks or updates by itself.
+
+Stay close while the board updates. If the connection drops, the board keeps its
+old version and you try again. The board only takes firmware signed by us, and
+if a new version won't run, it goes back to the old one.
 
 ## Getting started
 
@@ -73,6 +88,10 @@ Chrome or Edge, a USB-C cable, one button. It works out which board is
 plugged in (C5 or S3) and flashes the matching image. The app runs on the same
 site at [`/app/`](https://flash.signalsweep.net/app/) and talks to the
 board over Bluetooth, so a laptop needs nothing but the browser.
+
+**Board older than v0.15.0?** Flash it here one last time. After that, the
+Android app can do it. Leave **Erase** unticked and your settings stay. If you wrote
+your own detection rules, save a copy first: this one update replaces them.
 
 **Board not in the list?** Check the cable first. Some USB-C cables only charge:
 the board lights up, but the computer never sees it. Windows should play a sound
@@ -106,7 +125,7 @@ device works face-down in a cupholder, a backpack or a jacket pocket.
 | 🎥 Long, short, short | Body cam or smart glasses |
 | 🛸 Rising trill | Drone broadcasting Remote ID |
 | 📍 Fast ticking | Tracker: AirTag, Tile, SmartTag |
-| 🔁 Three quick high-low pairs | **Following you**: a tracker has moved with you for 15 minutes |
+| 🔁 Three quick rising pairs | **Following you**: a tracker has moved with you for 15 minutes |
 
 After the alert it keeps a short chirp going every 15 seconds while that thing
 is still in range. When the chirps stop, you've left it behind.
@@ -137,8 +156,7 @@ Mute any category you don't care about. It's still detected and listed, just qui
 
 **Private by design**
 - **Keeps its mouth shut.** Receive-only stops its Bluetooth advertising, so it isn't announcing itself to the gear it's hunting. It keeps listening and beeping.
-- **Taps you on the shoulder.** Phone alerts turn the board's beeps into Android notifications, even with the board muted in a bag. Off until you turn it on (Settings › Alerts).
-- **Locks to your phone.** Set a six-digit PIN and only phones you've paired can connect. Nobody else reads it or touches a setting. Off until you turn it on (Settings › Board PIN). Lost the PIN? Plug in USB-C; the cable always works.
+- **Locks to your phone.** Set a six-digit PIN and only phones you've paired (up to three) can connect over Bluetooth. Nobody else reads the list or touches a setting. Off until you turn it on (Settings › Board PIN). Lost the PIN? Plug in USB-C; the cable always works.
 - **No trail.** The app shows what's here right now and forgets it when you disconnect. Vendor names are looked up offline; no MAC ever leaves your phone.
 - **Pins only when you record.** Hit Record and it warns you what a trail of pins gives away, then asks which categories to pin. Turn them all off and it logs without GPS. A pin is saved only where something matched, never in between. Pins, finds and photos live in the app's private storage behind your phone's lock screen, and never ride a cloud backup.
 
@@ -221,6 +239,10 @@ add-ons — neither is required. Add a
 captures started from the app over Bluetooth, no cable needed. Parts, pads
 and pictures are in the **[Wiring Guide](firmware/WIRING.md)** and the
 illustrated `firmware/wiring-diagram.html` page (one page, both boards).
+
+The BOOT button is on the board itself. On a built unit that's inside the case,
+behind four small screws. You shouldn't need it: a USB-C cable gets you back in
+from receive-only or a forgotten PIN.
 
 | BOOT button | What it does |
 |---|---|
